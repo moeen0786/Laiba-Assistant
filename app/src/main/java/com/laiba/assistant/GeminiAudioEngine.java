@@ -480,7 +480,15 @@ public final class GeminiAudioEngine {
                         int written = output.write(samples, offset,
                             samples.length - offset,
                             AudioTrack.WRITE_BLOCKING);
-                        if (written <= 0) break;
+                        if (written < 0) {
+                            Log.e(TAG, "AudioTrack write failed: " + written);
+                            fail("Speaker playback write failed: " + written);
+                            break;
+                        }
+                        if (written == 0) {
+                            Log.w(TAG, "AudioTrack write returned zero; stopping this chunk");
+                            break;
+                        }
                         offset += written;
                         totalSamplesWritten += written;
                     }
