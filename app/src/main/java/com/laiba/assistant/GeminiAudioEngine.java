@@ -49,6 +49,7 @@ public final class GeminiAudioEngine {
         void onUserSpeechStarted();
         void onPlaybackFinished();
         void onAudioLevel(float level);
+        default void onPlaybackLevel(float level) { }
         void onSpectrumData(float[] bands, float rms);
 
         void onError(String message);
@@ -471,6 +472,9 @@ public final class GeminiAudioEngine {
                 short[] samples = playbackQueue.poll(5, TimeUnit.MILLISECONDS);
                 if (samples != null) {
                     queueDryStart = 0;
+                    if (listener != null) {
+                        listener.onPlaybackLevel(calculateRms(samples, samples.length));
+                    }
                     AudioTrack output = player;
                     if (output == null) break;
 
@@ -515,6 +519,9 @@ public final class GeminiAudioEngine {
                     }
                     continue;
                 }
+                if (listener != null) {
+                    listener.onPlaybackLevel(0f);
+                }
 
                 if (streamEnded.get() && playbackQueue.isEmpty()) {
                     if (queueDryStart == 0) {
@@ -550,6 +557,7 @@ public final class GeminiAudioEngine {
     public void interruptPlayback() {
         playbackQueue.clear();
         streamEnded.set(false);
+        if (listener != null) listener.onPlaybackLevel(0f);
 
         AudioTrack output = player;
         if (output != null) {
