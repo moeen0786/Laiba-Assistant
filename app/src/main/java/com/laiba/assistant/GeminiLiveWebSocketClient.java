@@ -38,6 +38,8 @@ public final class GeminiLiveWebSocketClient implements Closeable {
     private volatile WebSocket socket;
     private volatile String model = "models/gemini-3.8-live";
     private volatile String apiKey;
+    private volatile String systemPrompt = "";
+    private volatile String voiceName = "Puck";
     private volatile boolean hasRetriedWithFallback = false;
     private static final String FALLBACK_MODEL =
         "models/gemini-3.8-live-extended-thinking";
@@ -84,6 +86,11 @@ public final class GeminiLiveWebSocketClient implements Closeable {
     }
 
     public synchronized void connect(String apiKey, String modelName) {
+        connect(apiKey, systemPrompt, modelName, voiceName);
+    }
+
+    public synchronized void connect(String apiKey, String prompt,
+                                      String modelName, String voice) {
         if (apiKey == null || apiKey.trim().isEmpty()) {
             notifyError("Gemini API key is missing.");
             return;
@@ -96,6 +103,9 @@ public final class GeminiLiveWebSocketClient implements Closeable {
         closing.set(false);
         setupComplete.set(false);
         this.apiKey = apiKey.trim();
+        this.systemPrompt = prompt == null ? "" : prompt;
+        this.voiceName = voice == null || voice.trim().isEmpty()
+            ? "Puck" : voice.trim();
         model = resolveModel(modelName);
 
         Request request = new Request.Builder()
@@ -287,15 +297,14 @@ public final class GeminiLiveWebSocketClient implements Closeable {
 
             JSONObject speech = new JSONObject();
             JSONObject voice = new JSONObject();
-            voice.put("voiceName", "Puck");
+            voice.put("voiceName", voiceName);
             speech.put("voiceConfig", new JSONObject().put("prebuiltVoiceConfig", voice));
             generation.put("speechConfig", speech);
 
             setup.put("generationConfig", generation);
             setup.put("systemInstruction", new JSONObject().put(
                 "parts", new JSONArray().put(new JSONObject().put(
-                    "text", "You are Laiba, a helpful, friendly personal AI assistant. " +
-                    "Speak naturally and concisely. Respond in the language used by the user."
+"text", systemPrompt
                 ))
             ));
 

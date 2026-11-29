@@ -631,7 +631,12 @@ public final class GeminiLiveViewModel {
                 }
             });
 
-            client.connect(apiKey.trim());
+            client.connect(
+                apiKey.trim(),
+                systemPrompt,
+                modelId,
+                voiceName
+            );
 
             return true;
 
