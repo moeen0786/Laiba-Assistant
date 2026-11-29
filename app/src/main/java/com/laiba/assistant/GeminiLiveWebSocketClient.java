@@ -96,7 +96,7 @@ public final class GeminiLiveWebSocketClient implements Closeable {
         closing.set(false);
         setupComplete.set(false);
         this.apiKey = apiKey.trim();
-        model = normalizeModel(modelName);
+        model = resolveModel(modelName);
 
         Request request = new Request.Builder()
             .url(ENDPOINT + "?key=" + apiKey.trim())
@@ -131,9 +131,13 @@ public final class GeminiLiveWebSocketClient implements Closeable {
                 connected.set(false);
                 setupComplete.set(false);
                 socket = null;
+                if (closing.get()) {
+                    Listener l = listener;
+                    if (l != null) l.onDisconnected("Session ended");
+                    return;
+                }
                 if (indicatesModelRejected(code, reason) && retryWithFallback()) return;
-                Listener l = listener;
-                if (l != null) l.onDisconnected(reason);
+                notifyError(formatClosureError(code, reason));
             }
 
             @Override public void onFailure(WebSocket webSocket, Throwable error,
@@ -201,10 +205,47 @@ public final class GeminiLiveWebSocketClient implements Closeable {
         return true;
     }
 
-    private String normalizeModel(String name) {
-        if (name == null || name.trim().isEmpty()) return model;
+    private static final String DEFAULT_MODEL =
+        "models/gemini-3.8-live";
+
+    private String resolveModel(String name) {
+        if (name == null) return DEFAULT_MODEL;
+
         String value = name.trim();
-        return value.startsWith("models/") ? value : "models/" + value;
+        if (DEFAULT_MODEL.equals(value) ||
+                FALLBACK_MODEL.equals(value)) {
+            return value;
+        }
+
+        return DEFAULT_MODEL;
+    }
+
+    private String formatClosureError(int code, String reason) {
+        String detail = reason == null ? "" : reason.trim();
+
+        switch (code) {
+            case 1000:
+                return detail.isEmpty()
+                    ? "Session completed"
+                    : "Server closed: " + detail;
+
+            case 1007:
+                return "Invalid API Key or payload: " +
+                    (detail.isEmpty()
+                        ? "Please verify your Google AI Studio key"
+                        : detail);
+
+            case 1008:
+                return "Policy violation / Model error: " +
+                    (detail.isEmpty() ? "Model rejected setup" : detail);
+
+            case 1006:
+                return "Connection interrupted unexpectedly (code 1006)";
+
+            default:
+                return "Connection closed (" + code + "): " +
+                    (detail.isEmpty() ? "Unknown reason" : detail);
+        }
     }
 
     private void sendSetup() {
