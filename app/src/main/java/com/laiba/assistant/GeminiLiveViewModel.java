@@ -1,6 +1,7 @@
 package com.laiba.assistant;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -27,6 +28,11 @@ public final class GeminiLiveViewModel {
         THINKING,
         SPEAKING,
         ERROR
+    }
+
+    public enum AiProvider {
+        GEMINI,
+        GROQ
     }
 
     public enum TurnRole {
@@ -80,6 +86,17 @@ public final class GeminiLiveViewModel {
 
     private volatile Context applicationContext;
 
+    private volatile SharedPreferences preferences;
+    private volatile String apiKey = "";
+    private volatile String systemPrompt = "";
+    private volatile String modelId = "models/gemini-3.8-live";
+    private volatile String voiceName = "Puck";
+    private volatile AiProvider provider = AiProvider.GEMINI;
+    private volatile String groqApiKey = "";
+    private volatile String groqLlmModel = "llama-3.3-70b-versatile";
+    private volatile String groqWhisperModel = "whisper-large-v3-turbo";
+    private static final String PREFS_NAME = "gemini_prefs";
+
     private final AtomicBoolean active =
         new AtomicBoolean(false);
 
@@ -117,6 +134,98 @@ public final class GeminiLiveViewModel {
 
     public SessionState getSessionState() {
         return sessionState;
+    }
+
+    public String getApiKey() { return apiKey; }
+    public String getSystemPrompt() { return systemPrompt; }
+    public String getModelId() { return modelId; }
+    public String getVoiceName() { return voiceName; }
+    public AiProvider getProvider() { return provider; }
+    public String getGroqApiKey() { return groqApiKey; }
+    public String getGroqLlmModel() { return groqLlmModel; }
+    public String getGroqWhisperModel() { return groqWhisperModel; }
+
+    private String cleanSecret(String value) {
+        if (value == null) return "";
+        return value.trim()
+            .replace("\n", "")
+            .replace("\r", "")
+            .replace("\"", "");
+    }
+
+    private void saveStringPreference(String key, String value) {
+        SharedPreferences prefs = preferences;
+        if (prefs != null) {
+            prefs.edit().putString(key, value == null ? "" : value).apply();
+        }
+    }
+
+    private void loadPreferences() {
+        SharedPreferences prefs = preferences;
+        if (prefs == null) return;
+
+        apiKey = prefs.getString("api_key", "");
+        systemPrompt = prefs.getString("system_prompt", "");
+        String savedModel = prefs.getString("model_id", modelId);
+        modelId = (savedModel.contains("2.0") || savedModel.contains("flash-exp"))
+            ? "models/gemini-3.8-live" : savedModel;
+        voiceName = prefs.getString("voice_name", "Puck");
+        try {
+            provider = AiProvider.valueOf(
+                prefs.getString("ai_provider", AiProvider.GEMINI.name()));
+        } catch (Exception ignored) {
+            provider = AiProvider.GEMINI;
+        }
+        groqApiKey = prefs.getString("groq_api_key", "");
+        groqLlmModel = prefs.getString(
+            "groq_llm_model", "llama-3.3-70b-versatile");
+        groqWhisperModel = prefs.getString(
+            "groq_whisper_model", "whisper-large-v3-turbo");
+    }
+
+    public void saveApiKey(String value) {
+        apiKey = cleanSecret(value);
+        saveStringPreference("api_key", apiKey);
+    }
+
+    public void saveGroqApiKey(String value) {
+        groqApiKey = cleanSecret(value);
+        saveStringPreference("groq_api_key", groqApiKey);
+    }
+
+    public void saveGroqLlmModel(String value) {
+        if (value == null || value.trim().isEmpty()) return;
+        groqLlmModel = value.trim();
+        saveStringPreference("groq_llm_model", groqLlmModel);
+    }
+
+    public void saveGroqWhisperModel(String value) {
+        if (value == null || value.trim().isEmpty()) return;
+        groqWhisperModel = value.trim();
+        saveStringPreference("groq_whisper_model", groqWhisperModel);
+    }
+
+    public void saveSystemPrompt(String value) {
+        systemPrompt = value == null ? "" : value;
+        saveStringPreference("system_prompt", systemPrompt);
+    }
+
+    public void saveModelId(String value) {
+        if (value == null || value.trim().isEmpty()) return;
+        modelId = value.trim();
+        saveStringPreference("model_id", modelId);
+    }
+
+    public void saveVoiceName(String value) {
+        if (value == null || value.trim().isEmpty()) return;
+        voiceName = value.trim();
+        saveStringPreference("voice_name", voiceName);
+    }
+
+    public void saveProvider(AiProvider value) {
+        if (value == null) return;
+        provider = value;
+        saveStringPreference("ai_provider", value.name());
     }
 
     public void commitUserTurn(String text) {
@@ -520,6 +629,9 @@ public final class GeminiLiveViewModel {
     public synchronized void initializeContext(Context context) {
         if (context != null) {
             applicationContext = context.getApplicationContext();
+            preferences = applicationContext.getSharedPreferences(
+                PREFS_NAME, Context.MODE_PRIVATE);
+            loadPreferences();
         }
     }
 
