@@ -33,7 +33,7 @@ public final class GeminiAudioEngine {
     private static final int BATCH_SAMPLES = 640;
     public static final int SPECTRUM_BANDS = 64;
 
-    private static final int PREROLL_FRAMES = 25;
+    private static final int PREROLL_FRAMES = 10;
     private static final float SPEECH_THRESHOLD = 0.025f;
     private static final int MIN_SPEECH_FRAMES = 15;
     private static final int SILENCE_FRAMES = 75;

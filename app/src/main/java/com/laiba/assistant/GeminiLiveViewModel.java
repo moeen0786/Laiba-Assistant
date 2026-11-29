@@ -786,7 +786,9 @@ public final class GeminiLiveViewModel {
             groqAudioChunks.clear();
         }
 
-        if (samples.length == 0) {
+        if (samples.length < 4800) {
+            Log.d(TAG, "Ignoring short Groq audio turn: "
+                + samples.length + " samples");
             groqProcessing.set(false);
             return;
         }
