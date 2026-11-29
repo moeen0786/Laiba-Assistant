@@ -341,7 +341,10 @@ public final class GeminiAudioEngine {
                             }
                         }
                     } else {
-                        voiceFrames = Math.max(0, voiceFrames - 1);
+                        // Match reference VAD: decay false triggers by 2 frames.
+                        if (voiceFrames > 0) {
+                            voiceFrames = Math.max(0, voiceFrames - 2);
+                        }
                     }
                 }
 
