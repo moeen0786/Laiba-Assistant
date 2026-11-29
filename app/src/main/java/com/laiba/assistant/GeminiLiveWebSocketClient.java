@@ -144,12 +144,25 @@ public final class GeminiLiveWebSocketClient implements Closeable {
                 if (response != null && indicatesModelRejected(response.code(),
                         error == null ? null : error.getMessage())
                         && retryWithFallback()) return;
-                notifyError(error == null ? "WebSocket connection failed."
-                    : error.getMessage());
-                Listener l = listener;
-                if (l != null && !closing.get()) {
-                    l.onDisconnected("WebSocket failure");
+                String detail;
+                if (response != null) {
+                    String body = "";
+                    try {
+                        if (response.body() != null) {
+                            body = response.body().string();
+                        }
+                    } catch (Exception ignored) { }
+
+                    detail = "HTTP " + response.code() + ": " +
+                        response.message();
+                    if (!body.trim().isEmpty()) {
+                        detail += " — " + body;
+                    }
+                } else {
+                    detail = "WebSocket connection failed: " +
+                        (error == null ? "Unknown error" : error.getMessage());
                 }
+                notifyError(detail);
             }
         });
     }
