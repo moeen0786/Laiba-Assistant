@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
     private LinearLayout page;
     private int setupPage = 0;
     private TextView callStatusText;
+    private String selectedResponseLanguage = "Urdu";
 
     private static final int REQUEST_MIC_PERMISSION = 741;
     private GeminiLiveViewModel geminiViewModel;
@@ -60,6 +61,13 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
+        selectedResponseLanguage = getSharedPreferences("gemini_prefs", MODE_PRIVATE)
+            .getString("response_language", "Urdu");
+        if (!"Urdu".equals(selectedResponseLanguage)
+                && !"Roman Urdu".equals(selectedResponseLanguage)
+                && !"English".equals(selectedResponseLanguage)) {
+            selectedResponseLanguage = "Urdu";
+        }
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
 
@@ -793,6 +801,78 @@ public class MainActivity extends Activity {
     }
 
 
+
+    private void addResponseLanguageSelector() {
+        page.addView(text(
+            "Response language", 12, 0xffaab8df, true));
+
+        gap(page, dp(4));
+
+        RadioGroup group = new RadioGroup(this);
+        group.setOrientation(RadioGroup.HORIZONTAL);
+        group.setGravity(Gravity.CENTER);
+        group.setPadding(dp(4), dp(3), dp(4), dp(3));
+        group.setBackground(shape(
+            panel, dp(18), dp(1), 0xff315bce));
+
+        String[] values = {"Urdu", "Roman Urdu", "English"};
+        String[] labels = {"اردو", "Roman Urdu", "English"};
+        int selectedId = -1;
+
+        for (int i = 0; i < values.length; i++) {
+            RadioButton option = new RadioButton(this);
+            option.setId(View.generateViewId());
+            option.setText(labels[i]);
+            option.setTextSize(12);
+            option.setTextColor(Color.WHITE);
+            option.setGravity(Gravity.CENTER);
+            option.setButtonTintList(
+                android.content.res.ColorStateList.valueOf(cyan));
+            option.setPadding(dp(2), 0, dp(2), 0);
+
+            RadioGroup.LayoutParams params =
+                new RadioGroup.LayoutParams(0, dp(44), 1f);
+            group.addView(option, params);
+
+            if (values[i].equals(selectedResponseLanguage)) {
+                selectedId = option.getId();
+            }
+        }
+
+        if (selectedId != -1) {
+            group.check(selectedId);
+        }
+
+        group.setOnCheckedChangeListener((g, checkedId) -> {
+            for (int i = 0; i < g.getChildCount(); i++) {
+                RadioButton option =
+                    (RadioButton) g.getChildAt(i);
+
+                if (option.getId() == checkedId) {
+                    selectedResponseLanguage = values[i];
+
+                    getSharedPreferences(
+                        "gemini_prefs", MODE_PRIVATE)
+                        .edit()
+                        .putString(
+                            "response_language",
+                            selectedResponseLanguage)
+                        .apply();
+
+                    if (callRunning && callStatusText != null) {
+                        callStatusText.setText(
+                            "Language saved — applies next call");
+                    }
+                    break;
+                }
+            }
+        });
+
+        page.addView(group,
+            new LinearLayout.LayoutParams(-1, dp(50)));
+        gap(page, dp(12));
+    }
+
     private void startGeminiCall() {
         if (callRunning) return;
 
@@ -904,6 +984,10 @@ public class MainActivity extends Activity {
         });
 
         geminiViewModel.initializeContext(this);
+        geminiViewModel.saveProvider(
+            GeminiLiveViewModel.AiProvider.GEMINI);
+        geminiViewModel.setResponseLanguage(
+            selectedResponseLanguage);
 
         if (!geminiViewModel.start(apiKey)) {
             if (callRunning && callStatusText != null) {
@@ -1000,7 +1084,8 @@ public class MainActivity extends Activity {
         gap(page, dp(8));
         callStatusText = text("Call Mode", 14, 0xffaab8df, false);
         page.addView(callStatusText);
-        gap(page, dp(20));
+        gap(page, dp(10));
+        addResponseLanguageSelector();
 
         CallOrbView callOrb = new CallOrbView();
         page.addView(callOrb,

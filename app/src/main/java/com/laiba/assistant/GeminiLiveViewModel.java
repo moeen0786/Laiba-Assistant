@@ -106,6 +106,7 @@ public final class GeminiLiveViewModel {
     private volatile SharedPreferences preferences;
     private volatile String apiKey = "";
     private volatile String systemPrompt = "";
+    private volatile String responseLanguage = "Urdu";
     private volatile String modelId = "models/gemini-3.8-live";
     private volatile String voiceName = "Puck";
     private volatile AiProvider provider = AiProvider.GEMINI;
@@ -183,6 +184,12 @@ public final class GeminiLiveViewModel {
 
         apiKey = prefs.getString("api_key", "");
         systemPrompt = prefs.getString("system_prompt", "");
+        responseLanguage = prefs.getString("response_language", "Urdu");
+        if (!"Urdu".equals(responseLanguage)
+                && !"Roman Urdu".equals(responseLanguage)
+                && !"English".equals(responseLanguage)) {
+            responseLanguage = "Urdu";
+        }
         String savedModel = prefs.getString("model_id", modelId);
         modelId = (savedModel.contains("2.0") || savedModel.contains("flash-exp"))
             ? "models/gemini-3.8-live" : savedModel;
@@ -226,6 +233,44 @@ public final class GeminiLiveViewModel {
         systemPrompt = value == null ? "" : value;
         saveStringPreference("system_prompt", systemPrompt);
     }
+
+    public void setResponseLanguage(String value) {
+        if ("Roman Urdu".equals(value) || "English".equals(value)) {
+            responseLanguage = value;
+        } else {
+            responseLanguage = "Urdu";
+        }
+        saveStringPreference("response_language", responseLanguage);
+    }
+
+    private String buildGeminiSystemPrompt() {
+        String base = systemPrompt == null || systemPrompt.trim().isEmpty()
+            ? "You are Laiba, a helpful and friendly AI voice assistant."
+            : systemPrompt.trim();
+
+        String languageRule;
+
+        if ("Roman Urdu".equals(responseLanguage)) {
+            languageRule =
+                "Respond and speak in natural Pakistani Roman Urdu, "
+                + "using Latin letters only. Do not use Urdu script. "
+                + "Understand Urdu-script and English input too.";
+        } else if ("English".equals(responseLanguage)) {
+            languageRule =
+                "Respond and speak in natural, clear English. "
+                + "Understand Urdu-script and Roman Urdu input too.";
+        } else {
+            languageRule =
+                "Respond and speak in natural Pakistani Urdu using "
+                + "Urdu script. Avoid Roman Urdu and unnecessary English. "
+                + "Understand Roman Urdu and English input too.";
+        }
+
+        return base + "\n\nIMPORTANT RESPONSE LANGUAGE RULE:\n"
+            + languageRule
+            + "\nKeep spoken responses natural and conversational.";
+    }
+
 
     public void saveModelId(String value) {
         if (value == null || value.trim().isEmpty()) return;
@@ -633,7 +678,7 @@ public final class GeminiLiveViewModel {
 
             client.connect(
                 apiKey.trim(),
-                systemPrompt,
+                buildGeminiSystemPrompt(),
                 modelId,
                 voiceName
             );
