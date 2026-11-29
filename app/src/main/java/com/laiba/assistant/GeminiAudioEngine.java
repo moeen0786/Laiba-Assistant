@@ -33,7 +33,7 @@ public final class GeminiAudioEngine {
     private static final int BATCH_SAMPLES = 640;
     public static final int SPECTRUM_BANDS = 64;
 
-    private static final int PREROLL_FRAMES = 10;
+    private static final int PREROLL_FRAMES = 25;
     private static final float SPEECH_THRESHOLD = 0.025f;
     private static final int MIN_SPEECH_FRAMES = 15;
     private static final int SILENCE_FRAMES = 75;
@@ -478,22 +478,36 @@ public final class GeminiAudioEngine {
                         playbackStartTime = System.currentTimeMillis();
                     }
                     int offset = 0;
+                    int zeroWriteCount = 0;
                     while (offset < samples.length &&
                             playbackActive.get()) {
-                        int written = output.write(samples, offset,
-                            samples.length - offset,
-                            AudioTrack.WRITE_BLOCKING);
-                        if (written < 0) {
-                            Log.e(TAG, "AudioTrack write failed: " + written);
-                            fail("Speaker playback write failed: " + written);
-                            break;
+                            int written = output.write(samples, offset,
+                                samples.length - offset,
+                                AudioTrack.WRITE_BLOCKING);
+
+                            if (written < 0) {
+                                Log.e(TAG, "AudioTrack write failed: " + written);
+                                playbackActive.set(false);
+                                fail("Speaker playback write failed: " + written);
+                                break;
+                            }
+
+                            if (written == 0) {
+                                zeroWriteCount++;
+                                if (zeroWriteCount >= 3) {
+                                    Log.e(TAG, "AudioTrack repeatedly returned zero");
+                                    playbackActive.set(false);
+                                    fail("Speaker playback stalled: AudioTrack returned zero.");
+                                    break;
+                                }
+                                Thread.yield();
+                                continue;
+                            }
+
+                            zeroWriteCount = 0;
+                            offset += written;
+                            totalSamplesWritten += written;
                         }
-                        if (written == 0) {
-                            Log.w(TAG, "AudioTrack write returned zero; stopping this chunk");
-                            break;
-                        }
-                        offset += written;
-                        totalSamplesWritten += written;
                     }
                     continue;
                 }
