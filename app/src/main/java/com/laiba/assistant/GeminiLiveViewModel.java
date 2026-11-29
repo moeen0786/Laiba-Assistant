@@ -5,6 +5,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -24,6 +27,42 @@ public final class GeminiLiveViewModel {
         THINKING,
         SPEAKING,
         ERROR
+    }
+
+    public enum TurnRole {
+        USER,
+        ASSISTANT
+    }
+
+    public static final class ConversationTurn {
+        private final TurnRole role;
+        private final String text;
+        private final long timestampMs;
+
+        public ConversationTurn(TurnRole role, String text) {
+            if (role == null) {
+                throw new IllegalArgumentException("Turn role is required");
+            }
+            if (text == null || text.trim().isEmpty()) {
+                throw new IllegalArgumentException("Turn text is required");
+            }
+
+            this.role = role;
+            this.text = text.trim();
+            this.timestampMs = System.currentTimeMillis();
+        }
+
+        public TurnRole getRole() {
+            return role;
+        }
+
+        public String getText() {
+            return text;
+        }
+
+        public long getTimestampMs() {
+            return timestampMs;
+        }
     }
 
     private static final String TAG = "LaibaLiveViewModel";
@@ -46,6 +85,10 @@ public final class GeminiLiveViewModel {
 
     private volatile SessionState sessionState = SessionState.IDLE;
     private volatile boolean muted = false;
+
+    private final Object conversationLock = new Object();
+    private final ArrayList<ConversationTurn> conversationHistory =
+        new ArrayList<>();
 
     private volatile GeminiAudioEngine audioEngine;
     private volatile GeminiLiveWebSocketClient wsClient;
@@ -70,6 +113,52 @@ public final class GeminiLiveViewModel {
 
     public SessionState getSessionState() {
         return sessionState;
+    }
+
+    public void commitUserTurn(String text) {
+        addConversationTurn(TurnRole.USER, text);
+    }
+
+    public void commitAssistantTurn(String text) {
+        addConversationTurn(TurnRole.ASSISTANT, text);
+    }
+
+    private void addConversationTurn(TurnRole role, String text) {
+        if (text == null || text.trim().isEmpty()) return;
+
+        ConversationTurn turn;
+        try {
+            turn = new ConversationTurn(role, text);
+        } catch (IllegalArgumentException e) {
+            Log.w(TAG, "Ignored invalid conversation turn", e);
+            return;
+        }
+
+        synchronized (conversationLock) {
+            conversationHistory.add(turn);
+        }
+
+        Log.d(TAG, "Conversation turn committed: " + role
+            + ", length=" + turn.getText().length());
+    }
+
+    public List<ConversationTurn> getConversationHistory() {
+        synchronized (conversationLock) {
+            return Collections.unmodifiableList(
+                new ArrayList<>(conversationHistory));
+        }
+    }
+
+    public int getConversationTurnCount() {
+        synchronized (conversationLock) {
+            return conversationHistory.size();
+        }
+    }
+
+    public void clearConversationHistory() {
+        synchronized (conversationLock) {
+            conversationHistory.clear();
+        }
     }
 
     private synchronized void transitionTo(SessionState next) {
