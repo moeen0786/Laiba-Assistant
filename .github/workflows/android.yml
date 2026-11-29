@@ -5,10 +5,7 @@ on:
     branches:
       - laiba-self-development
       - main
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
-  workflow_dispatch:
+   workflow_dispatch:
 
 permissions:
   contents: write
@@ -35,12 +32,9 @@ jobs:
 
   build:
     if: >-
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.base.ref == 'main' &&
-       github.event.pull_request.head.ref == 'laiba-self-development' &&
-       github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'push' &&
-       github.ref == 'refs/heads/main') ||
+       (github.ref == 'refs/heads/laiba-self-development' ||
+        github.ref == 'refs/heads/main')) ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -89,7 +83,7 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
 
       - name: Record successful development build
-        if: github.event_name == 'pull_request' && success()
+        if: github.event_name == 'push' && github.ref == 'refs/heads/laiba-self-development' && success()
         uses: actions/upload-artifact@v4
         with:
           name: laiba-success-${{ github.run_id }}
@@ -100,19 +94,42 @@ jobs:
 
   auto-merge:
     needs: build
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'laiba-self-development' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' && github.ref == 'refs/heads/laiba-self-development'
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
       - name: Count successful APK records and merge at 15
         env:
           GH_TOKEN: ${{ secrets.LAIBA_GH_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
 
           BASELINE="2026-11-26T00:53:00Z"
+
+          PR_NUMBER=""
+          for attempt in $(seq 1 30); do
+            PR_NUMBER=$(gh pr list \
+              --repo "$GITHUB_REPOSITORY" \
+              --base main \
+              --head laiba-self-development \
+              --state open \
+              --json number \
+              --jq '.[0].number')
+
+            if [ -n "$PR_NUMBER" ]; then
+              break
+            fi
+            echo "Waiting for development PR..."
+            sleep 10
+          done
+
+          if [ -z "$PR_NUMBER" ]; then
+            echo "No open development PR found. Merge skipped."
+            exit 1
+          fi
+
+          echo "Monitoring PR #$PR_NUMBER"
 
           LAST_MERGED=$(gh pr list \
             --repo "$GITHUB_REPOSITORY" \
