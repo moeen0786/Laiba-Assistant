@@ -66,6 +66,18 @@ jobs:
           test -s "$RUNNER_TEMP/laiba-release.jks"
           echo "LAIBA_KEYSTORE_PATH=$RUNNER_TEMP/laiba-release.jks" >> "$GITHUB_ENV"
 
+      - name: Verify Java voice integration sources
+        run: |
+          set -euo pipefail
+          test -s app/src/main/java/com/laiba/assistant/MainActivity.java
+          test -s app/src/main/java/com/laiba/assistant/GeminiLiveViewModel.java
+          test -s app/src/main/java/com/laiba/assistant/GeminiAudioEngine.java
+          test -s app/src/main/java/com/laiba/assistant/GeminiLiveWebSocketClient.java
+          test -s app/src/main/java/com/laiba/assistant/GroqVoiceClient.java
+          grep -q "class GeminiLiveViewModel" app/src/main/java/com/laiba/assistant/GeminiLiveViewModel.java
+          grep -q "class GroqVoiceClient" app/src/main/java/com/laiba/assistant/GroqVoiceClient.java
+          grep -q "okhttp:4.12.0" app/build.gradle
+          echo "Java voice integration source verification passed."
       - name: Build signed release APK
         env:
           LAIBA_STORE_PASSWORD: ${{ secrets.LAIBA_STORE_PASSWORD }}
