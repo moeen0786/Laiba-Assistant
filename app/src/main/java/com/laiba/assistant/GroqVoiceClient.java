@@ -96,7 +96,12 @@ public final class GroqVoiceClient implements AutoCloseable {
                     + errorMessage(result));
             }
 
-            return new JSONObject(result).optString("text", "").trim();
+            try {
+                return new JSONObject(result)
+                    .optString("text", "").trim();
+            } catch (org.json.JSONException e) {
+                throw new IOException("Invalid Groq transcription JSON", e);
+            }
         }
     }
 
@@ -109,6 +114,7 @@ public final class GroqVoiceClient implements AutoCloseable {
 
         requireKey(apiKey);
 
+        try {
         JSONArray messages = new JSONArray();
 
         String prompt = systemPrompt == null ||
@@ -179,6 +185,9 @@ public final class GroqVoiceClient implements AutoCloseable {
                 .getJSONObject(0)
                 .getJSONObject("message")
                 .optString("content", "").trim();
+        }
+        } catch (org.json.JSONException e) {
+            throw new IOException("Invalid Groq chat JSON", e);
         }
     }
 
