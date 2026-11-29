@@ -1,0 +1,450 @@
+package com.laiba.assistant;
+
+import android.util.Base64;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.Closeable;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+
+/**
+ * Gemini Live WebSocket transport.
+ * Sends 16 kHz mono PCM and receives 24 kHz mono PCM.
+ * Audio capture/playback is owned by GeminiAudioEngine.
+ */
+public final class GeminiLiveWebSocketClient implements Closeable {
+    private static final String TAG = "LaibaGeminiLive";
+    private static final String ENDPOINT =
+        "wss://generativelanguage.googleapis.com/ws/" +
+        "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+
+    private final OkHttpClient http;
+    private final AtomicBoolean connected = new AtomicBoolean(false);
+    private final AtomicBoolean setupComplete = new AtomicBoolean(false);
+    private final AtomicBoolean closing = new AtomicBoolean(false);
+
+    private volatile WebSocket socket;
+    private volatile String model = "models/gemini-3.8-live";
+
+    public interface Listener {
+        void onConnected();
+        void onSetupComplete();
+        void onDisconnected(String reason);
+        void onError(String message);
+        void onAudioResponse(short[] pcm);
+        void onInputTranscript(String text);
+        void onOutputTranscript(String text);
+        void onTurnComplete();
+        void onInterrupted();
+    }
+
+    private volatile Listener listener;
+
+    public GeminiLiveWebSocketClient() {
+        http = new OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build();
+    }
+
+    public void setListener(Listener listener) {
+        this.listener = listener;
+    }
+
+    public boolean isConnected() {
+        return connected.get();
+    }
+
+    public boolean isSetupComplete() {
+        return setupComplete.get();
+    }
+
+    public void connect(String apiKey) {
+        connect(apiKey, model);
+    }
+
+    public synchronized void connect(String apiKey, String modelName) {
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            notifyError("Gemini API key is missing.");
+            return;
+        }
+        if (connected.get() || socket != null) {
+            notifyError("Gemini session is already connecting or connected.");
+            return;
+        }
+
+        closing.set(false);
+        setupComplete.set(false);
+        model = normalizeModel(modelName);
+
+        Request request = new Request.Builder()
+            .url(ENDPOINT + "?key=" + apiKey.trim())
+            .build();
+
+        socket = http.newWebSocket(request, new WebSocketListener() {
+            @Override public void onOpen(WebSocket webSocket, Response response) {
+                connected.set(true);
+                Listener l = listener;
+                if (l != null) l.onConnected();
+                sendSetup();
+            }
+
+            @Override public void onMessage(WebSocket webSocket, String text) {
+                handleMessage(text);
+            }
+
+            @Override public void onClosing(WebSocket webSocket, int code, String reason) {
+                webSocket.close(code, reason);
+            }
+
+            @Override public void onClosed(WebSocket webSocket, int code, String reason) {
+                connected.set(false);
+                setupComplete.set(false);
+                socket = null;
+                Listener l = listener;
+                if (l != null) l.onDisconnected(reason);
+            }
+
+            @Override public void onFailure(WebSocket webSocket, Throwable error,
+                                            Response response) {
+                connected.set(false);
+                setupComplete.set(false);
+                socket = null;
+                notifyError(error == null ? "WebSocket connection failed."
+                    : error.getMessage());
+                Listener l = listener;
+                if (l != null && !closing.get()) {
+                    l.onDisconnected("WebSocket failure");
+                }
+            }
+        });
+    }
+
+    private String normalizeModel(String name) {
+        if (name == null || name.trim().isEmpty()) return model;
+        String value = name.trim();
+        return value.startsWith("models/") ? value : "models/" + value;
+    }
+
+    private void sendSetup() {
+        try {
+            JSONObject setup = new JSONObject();
+            JSONObject setupMessage = new JSONObject();
+
+            setupMessage.put("model", model);
+
+            JSONObject generation = new JSONObject();
+            generation.put("responseModalities", new JSONArray().put("AUDIO"));
+
+            JSONObject speech = new JSONObject();
+            JSONObject voice = new JSONObject();
+            voice.put("voiceName", "Puck");
+            speech.put("voiceConfig", new JSONObject().put("prebuiltVoiceConfig", voice));
+            generation.put("speechConfig", speech);
+
+            setup.put("generationConfig", generation);
+            setup.put("systemInstruction", new JSONObject().put(
+                "parts", new JSONArray().put(new JSONObject().put(
+                    "text", "You are Laiba, a helpful, friendly personal AI assistant. " +
+                    "Speak naturally and concisely. Respond in the language used by the user."
+                ))
+            ));
+
+
+            setup.put("inputAudioTranscription", new JSONObject());
+            setup.put("outputAudioTranscription", new JSONObject());
+
+            setupMessage.put("setup", setup);
+            sendJson(setupMessage);
+        } catch (Exception e) {
+            notifyError("Could not prepare Gemini setup: " + e.getMessage());
+        }
+    }
+
+    public boolean sendAudioChunk(short[] samples) {
+        if (samples == null || samples.length == 0 ||
+            !connected.get() || !setupComplete.get()) return false;
+
+        try {
+            ByteBuffer bytes = ByteBuffer.allocate(samples.length * 2)
+                .order(ByteOrder.LITTLE_ENDIAN);
+            for (short sample : samples) bytes.putShort(sample);
+
+            JSONObject blob = new JSONObject();
+            blob.put("mimeType", "audio/pcm;rate=16000");
+            blob.put("data", Base64.encodeToString(
+                bytes.array(), Base64.NO_WRAP));
+
+            JSONObject realtime = new JSONObject();
+            realtime.put("mediaChunks", new JSONArray().put(blob));
+
+            JSONObject message = new JSONObject();
+            message.put("realtimeInput", realtime);
+            return sendJson(message);
+        } catch (Exception e) {
+            notifyError("Audio send failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+
+    public boolean sendText(String text) {
+        if (text == null || text.trim().isEmpty() ||
+                !connected.get() || !setupComplete.get()) return false;
+        try {
+            JSONObject part = new JSONObject();
+            part.put("text", text);
+
+            JSONObject content = new JSONObject();
+            content.put("role", "user");
+            content.put("parts", new JSONArray().put(part));
+
+            JSONObject clientContent = new JSONObject();
+            clientContent.put("turns", new JSONArray().put(content));
+            clientContent.put("turnComplete", true);
+
+            return sendJson(new JSONObject().put("clientContent", clientContent));
+        } catch (Exception e) {
+            notifyError("Text send failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    public boolean finishAudioInput() {
+        try {
+            JSONObject end = new JSONObject();
+            end.put("audioStreamEnd", true);
+            return sendJson(new JSONObject().put("realtimeInput", end));
+        } catch (Exception e) {
+            notifyError("Audio stream end failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+
+    public boolean sendAudioStreamEnd() {
+        if (!connected.get() || !setupComplete.get()) return false;
+        try {
+            JSONObject end = new JSONObject();
+            end.put("audioStreamEnd", true);
+            JSONObject message = new JSONObject();
+            message.put("realtimeInput", end);
+            return sendJson(message);
+        } catch (Exception e) {
+            notifyError("Audio stream end failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    public boolean sendActivityStart() {
+        try {
+            JSONObject activity = new JSONObject();
+            activity.put("activityStart", new JSONObject());
+            return sendJson(new JSONObject().put("realtimeInput", activity));
+        } catch (Exception e) {
+            notifyError("Activity start failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    public boolean sendActivityEnd() {
+        try {
+            JSONObject activity = new JSONObject();
+            activity.put("activityEnd", new JSONObject());
+            return sendJson(new JSONObject().put("realtimeInput", activity));
+        } catch (Exception e) {
+            notifyError("Activity end failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    public boolean sendTurnComplete() {
+        try {
+            JSONObject message = new JSONObject();
+            message.put("clientContent", new JSONObject()
+                .put("turnComplete", true));
+            return sendJson(message);
+        } catch (Exception e) {
+            notifyError("Turn completion failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    public boolean sendInterrupt() {
+        try {
+            JSONObject message = new JSONObject();
+            message.put("clientContent", new JSONObject()
+                .put("turns", new JSONArray())
+                .put("turnComplete", true));
+            boolean sent = sendJson(message);
+            Listener l = listener;
+            if (l != null) l.onInterrupted();
+            return sent;
+        } catch (Exception e) {
+            notifyError("Interrupt failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    private boolean sendJson(JSONObject message) {
+        WebSocket current = socket;
+        return current != null && connected.get() &&
+            current.send(message.toString());
+    }
+
+
+    public boolean sendAudioBatch(short[] samples) {
+        if (samples == null || samples.length == 0) return false;
+        return sendAudioChunk(samples);
+    }
+
+    public boolean sendAudioSilence() {
+        if (!connected.get() || !setupComplete.get()) return false;
+        try {
+            JSONObject blob = new JSONObject();
+            blob.put("mimeType", "audio/pcm;rate=16000");
+            blob.put("data", "");
+
+            JSONObject realtime = new JSONObject();
+            realtime.put("mediaChunks", new JSONArray().put(blob));
+            return sendJson(new JSONObject().put("realtimeInput", realtime));
+        } catch (Exception e) {
+            notifyError("Silence packet failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    public void clearListener() {
+        listener = null;
+    }
+
+    private void handleMessage(String raw) {
+        try {
+            JSONObject root = new JSONObject(raw);
+
+            if (root.has("setupComplete")) {
+                setupComplete.set(true);
+                Listener l = listener;
+                if (l != null) l.onSetupComplete();
+                return;
+            }
+
+            if (root.has("error")) {
+                notifyError(root.optJSONObject("error") == null
+                    ? root.optString("error")
+                    : root.optJSONObject("error").optString("message"));
+                return;
+            }
+
+            JSONObject rootInput = root.optJSONObject("inputTranscription");
+            if (rootInput != null) {
+                String transcript = rootInput.optString("text", "");
+                Listener l = listener;
+                if (l != null && !transcript.isEmpty()) l.onInputTranscript(transcript);
+            }
+
+            JSONObject rootOutput = root.optJSONObject("outputTranscription");
+            if (rootOutput != null) {
+                String transcript = rootOutput.optString("text", "");
+                Listener l = listener;
+                if (l != null && !transcript.isEmpty()) l.onOutputTranscript(transcript);
+            }
+
+            JSONObject server = root.optJSONObject("serverContent");
+            if (server == null) return;
+
+            JSONObject input = server.optJSONObject("inputTranscription");
+            if (input != null) {
+                String text = input.optString("text", "");
+                Listener l = listener;
+                if (l != null && !text.isEmpty()) l.onInputTranscript(text);
+            }
+
+            JSONObject output = server.optJSONObject("outputTranscription");
+            if (output != null) {
+                String text = output.optString("text", "");
+                Listener l = listener;
+                if (l != null && !text.isEmpty()) l.onOutputTranscript(text);
+            }
+
+            JSONObject modelTurn = server.optJSONObject("modelTurn");
+            if (modelTurn != null) {
+                JSONArray parts = modelTurn.optJSONArray("parts");
+                if (parts != null) {
+                    for (int i = 0; i < parts.length(); i++) {
+                        JSONObject part = parts.optJSONObject(i);
+                        if (part == null) continue;
+                        JSONObject inline = part.optJSONObject("inlineData");
+                        if (inline == null) inline = part.optJSONObject("inline_data");
+                        if (inline != null) {
+                            String encoded = inline.optString("data", "");
+                            if (!encoded.isEmpty()) {
+                                byte[] pcmBytes = Base64.decode(encoded, Base64.DEFAULT);
+                                short[] pcm = bytesToShorts(pcmBytes);
+                                Listener l = listener;
+                                if (l != null && pcm.length > 0) l.onAudioResponse(pcm);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (server.optBoolean("interrupted", false)) {
+                Listener l = listener;
+                if (l != null) l.onInterrupted();
+            }
+
+            if (server.optBoolean("turnComplete", false)) {
+                Listener l = listener;
+                if (l != null) l.onTurnComplete();
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Invalid Gemini message", e);
+            notifyError("Could not parse Gemini response: " + e.getMessage());
+        }
+    }
+
+    private short[] bytesToShorts(byte[] bytes) {
+        int count = bytes.length / 2;
+        short[] samples = new short[count];
+        ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < count; i++) samples[i] = buffer.getShort();
+        return samples;
+    }
+
+    private void notifyError(String message) {
+        Listener l = listener;
+        if (l != null) l.onError(
+            message == null || message.trim().isEmpty()
+                ? "Unknown Gemini Live error." : message);
+    }
+
+    public synchronized void disconnect() {
+        closing.set(true);
+        setupComplete.set(false);
+        connected.set(false);
+        WebSocket current = socket;
+        socket = null;
+        if (current != null) current.close(1000, "Laiba call ended");
+    }
+
+    @Override public void close() {
+        disconnect();
+        http.dispatcher().executorService().shutdown();
+        http.connectionPool().evictAll();
+    }
+}
