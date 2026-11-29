@@ -17,6 +17,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
+import okio.ByteString;
 
 /**
  * Gemini Live WebSocket transport.
@@ -36,6 +37,10 @@ public final class GeminiLiveWebSocketClient implements Closeable {
 
     private volatile WebSocket socket;
     private volatile String model = "models/gemini-3.8-live";
+    private volatile String apiKey;
+    private volatile boolean hasRetriedWithFallback = false;
+    private static final String FALLBACK_MODEL =
+        "models/gemini-3.8-live-extended-thinking";
 
     public interface Listener {
         void onConnected();
@@ -73,7 +78,8 @@ public final class GeminiLiveWebSocketClient implements Closeable {
         return setupComplete.get();
     }
 
-    public void connect(String apiKey) {
+    public synchronized void connect(String apiKey) {
+        hasRetriedWithFallback = false;
         connect(apiKey, model);
     }
 
@@ -89,6 +95,7 @@ public final class GeminiLiveWebSocketClient implements Closeable {
 
         closing.set(false);
         setupComplete.set(false);
+        this.apiKey = apiKey.trim();
         model = normalizeModel(modelName);
 
         Request request = new Request.Builder()
@@ -107,6 +114,15 @@ public final class GeminiLiveWebSocketClient implements Closeable {
                 handleMessage(text);
             }
 
+            @Override public void onMessage(WebSocket webSocket, ByteString bytes) {
+                try {
+                    handleMessage(bytes.utf8());
+                } catch (Exception e) {
+                    Log.e(TAG, "Error parsing binary WebSocket message", e);
+                    notifyError("Could not parse binary Gemini response: " + e.getMessage());
+                }
+            }
+
             @Override public void onClosing(WebSocket webSocket, int code, String reason) {
                 webSocket.close(code, reason);
             }
@@ -115,6 +131,7 @@ public final class GeminiLiveWebSocketClient implements Closeable {
                 connected.set(false);
                 setupComplete.set(false);
                 socket = null;
+                if (indicatesModelRejected(code, reason) && retryWithFallback()) return;
                 Listener l = listener;
                 if (l != null) l.onDisconnected(reason);
             }
@@ -124,6 +141,9 @@ public final class GeminiLiveWebSocketClient implements Closeable {
                 connected.set(false);
                 setupComplete.set(false);
                 socket = null;
+                if (response != null && indicatesModelRejected(response.code(),
+                        error == null ? null : error.getMessage())
+                        && retryWithFallback()) return;
                 notifyError(error == null ? "WebSocket connection failed."
                     : error.getMessage());
                 Listener l = listener;
@@ -132,6 +152,40 @@ public final class GeminiLiveWebSocketClient implements Closeable {
                 }
             }
         });
+    }
+
+    private boolean indicatesModelRejected(int code, String reason) {
+        if (code == 404) return true;
+        if (reason == null) return false;
+
+        String value = reason.toLowerCase(java.util.Locale.US);
+        boolean rejected = value.contains("model") &&
+            (value.contains("not found") ||
+             value.contains("not supported") ||
+             value.contains("invalid") ||
+             value.contains("not available") ||
+             value.contains("unsupported"));
+
+        return rejected && (code == 1008 || code == 0);
+    }
+
+    private synchronized boolean retryWithFallback() {
+        if (closing.get() || hasRetriedWithFallback
+                || FALLBACK_MODEL.equals(model)
+                || apiKey == null || apiKey.isEmpty()) {
+            return false;
+        }
+
+        hasRetriedWithFallback = true;
+        connected.set(false);
+        setupComplete.set(false);
+        socket = null;
+
+        android.util.Log.w(TAG,
+            "Requested model rejected; retrying once with fallback model.");
+
+        connect(apiKey, FALLBACK_MODEL);
+        return true;
     }
 
     private String normalizeModel(String name) {
@@ -190,7 +244,7 @@ public final class GeminiLiveWebSocketClient implements Closeable {
                 bytes.array(), Base64.NO_WRAP));
 
             JSONObject realtime = new JSONObject();
-            realtime.put("mediaChunks", new JSONArray().put(blob));
+            realtime.put("audio", blob);
 
             JSONObject message = new JSONObject();
             message.put("realtimeInput", realtime);
@@ -320,7 +374,7 @@ public final class GeminiLiveWebSocketClient implements Closeable {
             blob.put("data", "");
 
             JSONObject realtime = new JSONObject();
-            realtime.put("mediaChunks", new JSONArray().put(blob));
+            realtime.put("audio", blob);
             return sendJson(new JSONObject().put("realtimeInput", realtime));
         } catch (Exception e) {
             notifyError("Silence packet failed: " + e.getMessage());
