@@ -49,8 +49,7 @@ public class MainActivity extends Activity {
     private TextView callStatusText;
 
     private static final int REQUEST_MIC_PERMISSION = 741;
-    private GeminiLiveWebSocketClient geminiClient;
-    private GeminiAudioEngine audioEngine;
+    private GeminiLiveViewModel geminiViewModel;
     private boolean callRunning = false;
     private boolean micMuted = false;
     private TextView callGoButton;
@@ -797,224 +796,150 @@ public class MainActivity extends Activity {
     private void startGeminiCall() {
         if (callRunning) return;
 
-        if (android.os.Build.VERSION.SDK_INT >= 23 &&
-                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 23 &&
+                checkSelfPermission(
+                    android.Manifest.permission.RECORD_AUDIO)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+
             requestPermissions(
-                new String[]{android.Manifest.permission.RECORD_AUDIO},
+                new String[]{
+                    android.Manifest.permission.RECORD_AUDIO
+                },
                 REQUEST_MIC_PERMISSION
             );
+
             if (callStatusText != null) {
-                callStatusText.setText("Microphone permission required");
+                callStatusText.setText(
+                    "Microphone permission required");
             }
             return;
         }
 
         final String apiKey;
+
         try {
             apiKey = loadApiKeySecurely();
         } catch (Exception e) {
-            if (callStatusText != null) callStatusText.setText("API key unavailable");
+            if (callStatusText != null) {
+                callStatusText.setText("API key unavailable");
+            }
             return;
         }
 
         if (apiKey == null || apiKey.trim().isEmpty()) {
-            if (callStatusText != null) callStatusText.setText("Gemini API key missing");
+            if (callStatusText != null) {
+                callStatusText.setText("Gemini API key missing");
+            }
             showApiKeyPage();
             return;
         }
 
         callRunning = true;
         micMuted = false;
-        if (callStatusText != null) callStatusText.setText("Connecting to Gemini...");
+
+        if (callStatusText != null) {
+            callStatusText.setText("Connecting to Gemini...");
+        }
+
         if (callGoButton != null) {
             callGoButton.setText("×");
             callGoButton.setTextSize(38);
-            callGoButton.setBackground(shape(0xffe53945, dp(36), 0, 0));
+            callGoButton.setBackground(
+                shape(0xffe53945, dp(36), 0, 0));
             callGoButton.setContentDescription("End call");
         }
+
         if (callMuteButton != null) {
             callMuteButton.setText("🎙");
             callMuteButton.setBackground(shape(
                 0xff26334f, dp(34), dp(1), 0xff52658e));
         }
 
-        audioEngine = new GeminiAudioEngine(this,
-            new GeminiAudioEngine.Listener() {
-                @Override public void onPcmCaptured(short[] samples) {
-                    GeminiLiveWebSocketClient client = geminiClient;
-                    if (callRunning && !micMuted && client != null) {
-                        client.sendAudioChunk(samples);
-                    }
-                }
+        geminiViewModel =
+            new GeminiLiveViewModel(this,
+                new GeminiLiveViewModel.Listener() {
 
-                @Override public void onSpeechFinished() {
-                    GeminiLiveWebSocketClient client = geminiClient;
-                    if (callRunning && client != null && client.isSetupComplete()) {
-                        client.sendTurnComplete();
-                        runOnUiThread(() -> {
-                            if (callRunning && callStatusText != null) {
-                                callStatusText.setText("Laiba is thinking...");
-                            }
-                        });
-                    }
-                }
-
-                @Override public void onUserSpeechStarted() {
-                    runOnUiThread(() -> {
-                        if (callRunning && callStatusText != null) {
-                            callStatusText.setText("Listening to you...");
-                        }
-                    });
-                }
-
-                @Override public void onBargeInDetected() {
-                    GeminiLiveWebSocketClient client = geminiClient;
-                    if (client != null && client.isSetupComplete()) {
-                        client.sendInterrupt();
-                    }
-                    runOnUiThread(() -> {
-                        if (callRunning && callStatusText != null) {
-                            callStatusText.setText("Listening...");
-                        }
-                    });
-                }
-
-                @Override public void onPlaybackFinished() {
-                    runOnUiThread(() -> {
-                        if (callRunning && callStatusText != null) {
-                            callStatusText.setText("Listening...");
-                        }
-                    });
-                }
-
-                @Override public void onAudioLevel(float level) { }
-                @Override public void onSpectrumData(float[] bands, float rms) { }
-
-
-                @Override public void onError(String message) {
-                    runOnUiThread(() -> {
-                        if (callRunning && callStatusText != null) {
-                            callStatusText.setText("Audio error: " + message);
-                        }
-                    });
-                }
-            });
-
-        geminiClient = new GeminiLiveWebSocketClient();
-        geminiClient.setListener(new GeminiLiveWebSocketClient.Listener() {
-            @Override public void onConnected() {
-                runOnUiThread(() -> {
-                    if (callRunning && callStatusText != null) {
-                        callStatusText.setText("Connected — setting up...");
-                    }
-                });
-            }
-
-            @Override public void onSetupComplete() {
-                runOnUiThread(() -> {
-                    if (!callRunning) return;
-                    if (audioEngine != null && !audioEngine.start()) {
-                        if (callStatusText != null) {
-                            callStatusText.setText("Microphone could not start");
-                        }
-                        stopGeminiCall();
-                        return;
-                    }
-                    if (callStatusText != null) callStatusText.setText("Listening...");
-                });
-            }
-
-            @Override public void onDisconnected(String reason) {
-                runOnUiThread(() -> {
-                    if (!callRunning) return;
-                    if (callStatusText != null) {
-                        callStatusText.setText("Disconnected");
-                    }
-                    stopGeminiCall();
-                });
-            }
-
-            @Override public void onError(String message) {
-                runOnUiThread(() -> {
-                    if (callRunning && callStatusText != null) {
-                        callStatusText.setText("Gemini error: " + message);
-                    }
-                    stopGeminiCall();
-                });
-            }
-
-            @Override public void onAudioResponse(short[] pcm) {
-                GeminiAudioEngine engine = audioEngine;
-                if (callRunning && engine != null) {
-                    engine.enqueuePcm(pcm);
-                    runOnUiThread(() -> {
-                        if (callRunning && callStatusText != null) {
-                            callStatusText.setText("Laiba is speaking...");
-                        }
-                    });
+            @Override
+            public void onStatusChanged(String status) {
+                if (callRunning && callStatusText != null) {
+                    callStatusText.setText(status);
                 }
             }
 
-            @Override public void onInputTranscript(String text) {
-                runOnUiThread(() -> {
-                    if (callRunning && callStatusText != null) {
-                        callStatusText.setText("You: " + text);
-                    }
-                });
+            @Override
+            public void onInputTranscript(String text) {
+                if (callRunning && callStatusText != null) {
+                    callStatusText.setText("You: " + text);
+                }
             }
 
-            @Override public void onOutputTranscript(String text) {
-                runOnUiThread(() -> {
-                    if (callRunning && callStatusText != null) {
-                        callStatusText.setText("Laiba: " + text);
-                    }
-                });
+            @Override
+            public void onOutputTranscript(String text) {
+                if (callRunning && callStatusText != null) {
+                    callStatusText.setText("Laiba: " + text);
+                }
             }
 
-            @Override public void onTurnComplete() {
-                GeminiAudioEngine engine = audioEngine;
-                if (engine != null) engine.markStreamEnd();
+            @Override
+            public void onDisconnected(String reason) {
+                if (!callRunning) return;
+
+                stopGeminiCall();
+
+                if (callStatusText != null) {
+                    callStatusText.setText("Disconnected");
+                }
             }
 
-            @Override public void onInterrupted() {
-                GeminiAudioEngine engine = audioEngine;
-                if (engine != null) engine.interruptPlayback();
-                runOnUiThread(() -> {
-                    if (callRunning && callStatusText != null) {
-                        callStatusText.setText("Listening...");
-                    }
-                });
+            @Override
+            public void onError(String message) {
+                if (!callRunning) return;
+
+                stopGeminiCall();
+
+                if (callStatusText != null) {
+                    callStatusText.setText(message);
+                }
             }
         });
 
-        geminiClient.connect(apiKey);
+        geminiViewModel.initializeContext(this);
+
+        if (!geminiViewModel.start(apiKey)) {
+            if (callRunning && callStatusText != null) {
+                callStatusText.setText(
+                    "Could not start Gemini session");
+            }
+        }
     }
 
     private void stopGeminiCall() {
         callRunning = false;
         micMuted = false;
 
-        GeminiAudioEngine engine = audioEngine;
-        audioEngine = null;
-        if (engine != null) engine.stop();
+        GeminiLiveViewModel current = geminiViewModel;
+        geminiViewModel = null;
 
-        GeminiLiveWebSocketClient client = geminiClient;
-        geminiClient = null;
-        if (client != null) client.close();
+        if (current != null) {
+            current.stop();
+        }
 
         if (callGoButton != null) {
             callGoButton.setText("GO");
             callGoButton.setTextSize(20);
-            callGoButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            callGoButton.setBackground(shape(0xff159447, dp(36), 0, 0));
+            callGoButton.setTypeface(
+                Typeface.DEFAULT, Typeface.BOLD);
+            callGoButton.setBackground(
+                shape(0xff159447, dp(36), 0, 0));
             callGoButton.setContentDescription("Start call");
         }
+
         if (callMuteButton != null) {
             callMuteButton.setText("🎙");
             callMuteButton.setBackground(shape(
                 0xff26334f, dp(34), dp(1), 0xff52658e));
         }
+
         if (callStatusText != null && setupPage == 3) {
             callStatusText.setText("Call Mode");
         }
@@ -1117,7 +1042,9 @@ public class MainActivity extends Activity {
         mute.setOnClickListener(v -> {
             if (!callRunning) return;
             micMuted = !micMuted;
-            if (audioEngine != null) audioEngine.setMuted(micMuted);
+            if (geminiViewModel != null) {
+                geminiViewModel.setMuted(micMuted);
+            }
             mute.setText(micMuted ? "🔇" : "🎙");
             mute.setBackground(shape(
                 micMuted ? 0xff48516a : 0xff26334f,
