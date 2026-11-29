@@ -145,27 +145,54 @@ public final class GeminiLiveWebSocketClient implements Closeable {
                 connected.set(false);
                 setupComplete.set(false);
                 socket = null;
-                if (response != null && indicatesModelRejected(response.code(),
-                        error == null ? null : error.getMessage())
-                        && retryWithFallback()) return;
-                String detail;
-                if (response != null) {
-                    String body = "";
-                    try {
-                        if (response.body() != null) {
-                            body = response.body().string();
-                        }
-                    } catch (Exception ignored) { }
 
-                    detail = "HTTP " + response.code() + ": " +
-                        response.message();
-                    if (!body.trim().isEmpty()) {
-                        detail += " — " + body;
+                String body = null;
+                try {
+                    if (response != null && response.body() != null) {
+                        body = response.body().string();
                     }
+                } catch (Exception ignored) { }
+
+                Integer code = response == null ? null : response.code();
+                String detail;
+
+                if (code != null) {
+                    String message;
+                    switch (code) {
+                        case 400:
+                            message = "Bad Request — Check API key & permissions";
+                            break;
+                        case 403:
+                            message = "Forbidden — Gemini Live API may not be enabled for this key";
+                            break;
+                        case 404:
+                            message = "Endpoint/Model not found (" + model + ")";
+                            break;
+                        case 429:
+                            message = "Rate limit exceeded — Please wait and retry";
+                            break;
+                        default:
+                            message = response.message();
+                            break;
+                    }
+                    detail = "HTTP " + code + ": " + message;
                 } else {
-                    detail = "WebSocket connection failed: " +
+                    detail = "Network connection failed: " +
                         (error == null ? "Unknown error" : error.getMessage());
                 }
+
+                if (body != null && !body.trim().isEmpty()) {
+                    detail += " (" + body + ")";
+                }
+
+                Log.e(TAG, "WebSocket failure: " + detail, error);
+
+                if (code != null &&
+                        indicatesModelRejected(code, body) &&
+                        retryWithFallback()) {
+                    return;
+                }
+
                 notifyError(detail);
             }
         });
