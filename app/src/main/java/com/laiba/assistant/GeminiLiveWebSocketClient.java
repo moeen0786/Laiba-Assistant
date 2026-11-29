@@ -442,6 +442,14 @@ public final class GeminiLiveWebSocketClient implements Closeable {
                     for (int i = 0; i < parts.length(); i++) {
                         JSONObject part = parts.optJSONObject(i);
                         if (part == null) continue;
+                        String modelText = part.optString("text", "");
+                        if (!modelText.isEmpty()) {
+                            Listener textListener = listener;
+                            if (textListener != null) {
+                                textListener.onOutputTranscript(modelText);
+                            }
+                        }
+
                         JSONObject inline = part.optJSONObject("inlineData");
                         if (inline == null) inline = part.optJSONObject("inline_data");
                         if (inline != null) {

@@ -298,6 +298,7 @@ public final class GeminiAudioEngine {
                     prerollHead = (prerollHead + read) % prerollCapacity;
                 }
 
+                boolean speechStartedThisFrame = false;
                 if (!isPlayingBack() && !echoCooldown) {
                     if (rms > threshold) {
                         voiceFrames++;
@@ -306,6 +307,7 @@ public final class GeminiAudioEngine {
                         if (voiceFrames >= MIN_SPEECH_FRAMES &&
                                 !userSpeaking) {
                             userSpeaking = true;
+                            speechStartedThisFrame = true;
                             batchPosition = 0;
 
                             if (listener != null) {
@@ -343,7 +345,8 @@ public final class GeminiAudioEngine {
                     }
                 }
 
-                if (userSpeaking && !isPlayingBack()) {
+                if (userSpeaking && !isPlayingBack() &&
+                        !speechStartedThisFrame) {
                     int copied = Math.min(read,
                         batch.length - batchPosition);
                     System.arraycopy(chunk, 0, batch,
@@ -467,7 +470,8 @@ public final class GeminiAudioEngine {
                     AudioTrack output = player;
                     if (output == null) break;
 
-                    if (playbackQueue.size() == 0) {
+                    // Start timing on the first actual AudioTrack write.
+                    if (playbackStartTime <= playbackEndTime) {
                         playbackStartTime = System.currentTimeMillis();
                     }
                     int offset = 0;
