@@ -334,7 +334,7 @@ public final class GeminiLiveWebSocketClient implements Closeable {
                 bytes.array(), Base64.NO_WRAP));
 
             JSONObject realtime = new JSONObject();
-            realtime.put("audio", blob);
+            realtime.put("mediaChunks", new JSONArray().put(blob));
 
             JSONObject message = new JSONObject();
             message.put("realtimeInput", realtime);
