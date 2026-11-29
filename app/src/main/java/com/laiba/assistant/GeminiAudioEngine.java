@@ -529,14 +529,27 @@ public final class GeminiAudioEngine {
                     }
 
                     AudioTrack output = player;
-                    long head = output == null
-                        ? ((playbackStartHead + totalSamplesWritten) & 0xffffffffL)
-                        : (output.getPlaybackHeadPosition() & 0xffffffffL);
-                    long playedSamples = (head - playbackStartHead)
-                        & 0xffffffffL;
+                    long head = output == null ? 0L :
+                        (output.getPlaybackHeadPosition() & 0xffffffffL);
+                    long playedSamples = (head - playbackStartHead) & 0xffffffffL;
+                    long remainingSamples = Math.max(
+                        0L, totalSamplesWritten - playedSamples);
+                    long remainingMs = (remainingSamples * 1000L)
+                        / PLAYBACK_SAMPLE_RATE;
+                    long waitMs = Math.max(20L,
+                        Math.min(600L, remainingMs));
 
-                    if (playedSamples >= totalSamplesWritten ||
-                            System.currentTimeMillis() - queueDryStart > 1800) {
+                    if (remainingSamples > 0L &&
+                            System.currentTimeMillis() - queueDryStart < 1800L) {
+                        Thread.sleep(waitMs);
+                        continue;
+                    }
+
+                    if (remainingSamples == 0L ||
+                            System.currentTimeMillis() - queueDryStart >= 1800L) {
+                        if (!playbackQueue.isEmpty() || !streamEnded.get()) {
+                            continue;
+                        }
                         streamEnded.set(false);
                         playbackEndTime = System.currentTimeMillis();
                         if (listener != null) listener.onPlaybackFinished();
