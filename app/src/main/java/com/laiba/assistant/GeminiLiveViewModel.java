@@ -90,6 +90,10 @@ public final class GeminiLiveViewModel {
     private final ArrayList<ConversationTurn> conversationHistory =
         new ArrayList<>();
 
+    private final Object transcriptLock = new Object();
+    private final StringBuilder userTranscript = new StringBuilder();
+    private final StringBuilder assistantTranscript = new StringBuilder();
+
     private volatile GeminiAudioEngine audioEngine;
     private volatile GeminiLiveWebSocketClient wsClient;
     private volatile Listener listener;
@@ -159,6 +163,68 @@ public final class GeminiLiveViewModel {
         synchronized (conversationLock) {
             conversationHistory.clear();
         }
+    }
+
+    public String getCurrentUserTranscript() {
+        synchronized (transcriptLock) {
+            return userTranscript.toString();
+        }
+    }
+
+    public String getCurrentAssistantTranscript() {
+        synchronized (transcriptLock) {
+            return assistantTranscript.toString();
+        }
+    }
+
+    private void updateUserTranscript(String text) {
+        if (text == null || text.trim().isEmpty()) return;
+
+        synchronized (transcriptLock) {
+            userTranscript.setLength(0);
+            userTranscript.append(text);
+        }
+    }
+
+    private void appendAssistantTranscript(String text) {
+        if (text == null || text.isEmpty()) return;
+
+        synchronized (transcriptLock) {
+            assistantTranscript.append(text);
+        }
+    }
+
+    private void commitPendingUserTranscript() {
+        String text;
+
+        synchronized (transcriptLock) {
+            text = userTranscript.toString().trim();
+            userTranscript.setLength(0);
+        }
+
+        if (!text.isEmpty()) {
+            commitUserTurn(text);
+            Log.d(TAG, "User transcript committed, length=" + text.length());
+        }
+    }
+
+    private void commitPendingAssistantTranscript() {
+        String text;
+
+        synchronized (transcriptLock) {
+            text = assistantTranscript.toString().trim();
+            assistantTranscript.setLength(0);
+        }
+
+        if (!text.isEmpty()) {
+            commitAssistantTurn(text);
+            Log.d(TAG, "Assistant transcript committed, length=" + text.length());
+        }
+    }
+
+    private void commitPendingTranscripts() {
+        commitPendingUserTranscript();
+        commitPendingAssistantTranscript();
     }
 
     private synchronized void transitionTo(SessionState next) {
@@ -302,6 +368,7 @@ public final class GeminiLiveViewModel {
                 @Override
                 public void onPlaybackFinished() {
                     if (active.get()) {
+                        commitPendingAssistantTranscript();
                         transitionTo(SessionState.LISTENING);
                         status("Listening...");
                     }
@@ -360,6 +427,7 @@ public final class GeminiLiveViewModel {
                     }
 
                     releaseResources();
+                    commitPendingTranscripts();
                     transitionTo(SessionState.IDLE);
 
                     dispatch(l ->
@@ -387,6 +455,7 @@ public final class GeminiLiveViewModel {
                 @Override
                 public void onInputTranscript(String text) {
                     if (active.get()) {
+                        updateUserTranscript(text);
                         dispatch(l ->
                             l.onInputTranscript(text));
                     }
@@ -395,6 +464,7 @@ public final class GeminiLiveViewModel {
                 @Override
                 public void onOutputTranscript(String text) {
                     if (active.get()) {
+                        appendAssistantTranscript(text);
                         dispatch(l ->
                             l.onOutputTranscript(text));
                     }
@@ -404,10 +474,14 @@ public final class GeminiLiveViewModel {
                 public void onTurnComplete() {
                     if (!active.get()) return;
 
+                    commitPendingUserTranscript();
+
                     GeminiAudioEngine current = audioEngine;
 
                     if (current != null) {
                         current.markStreamEnd();
+                    } else {
+                        commitPendingAssistantTranscript();
                     }
                 }
 
@@ -421,6 +495,7 @@ public final class GeminiLiveViewModel {
                         current.interruptPlayback();
                     }
 
+                    commitPendingAssistantTranscript();
                     transitionTo(SessionState.LISTENING);
                     status("Listening...");
                 }
@@ -470,6 +545,7 @@ public final class GeminiLiveViewModel {
         active.set(false);
         muted = false;
         releaseResources();
+        commitPendingTranscripts();
         transitionTo(SessionState.IDLE);
     }
 
@@ -481,6 +557,7 @@ public final class GeminiLiveViewModel {
         Log.e(TAG, message);
 
         releaseResources();
+        commitPendingTranscripts();
         transitionTo(SessionState.ERROR);
 
         dispatch(l -> l.onError(message));
