@@ -46,10 +46,6 @@ public class MainActivity extends Activity {
     private FrameLayout root;
     private LinearLayout page;
     private int setupPage = 0;
-    private LinearLayout chatMessages;
-    private ScrollView chatScroll;
-    private InternetConnectionManager internetConnectionManager;
-    private TextView networkStatusBanner;
     private TextView callStatusText;
 
 
@@ -61,48 +57,16 @@ public class MainActivity extends Activity {
         showSplash();
     }
 
-    @Override protected void onStart() {
-        super.onStart();
-
-        if (internetConnectionManager == null) {
-            internetConnectionManager =
-                new InternetConnectionManager(this);
-        }
-
-        internetConnectionManager.start(this::updateInternetStatus);
-    }
 
     @Override protected void onDestroy() {
         super.onDestroy();
     }
 
-    @Override protected void onStop() {
-        if (internetConnectionManager != null) {
-            internetConnectionManager.stop();
-        }
-        super.onStop();
-    }
 
     private boolean hasInternetConnection() {
         return InternetConnectionManager.hasValidatedInternet(this);
     }
 
-    private void updateInternetStatus(boolean available) {
-        if (networkStatusBanner == null ||
-                networkStatusBanner.getParent() == null) {
-            return;
-        }
-
-        networkStatusBanner.setText(
-            available
-                ? "Internet connection restored."
-                : "No internet connection. Check Wi-Fi or mobile data."
-        );
-
-        networkStatusBanner.setVisibility(
-            available ? View.GONE : View.VISIBLE
-        );
-    }
 
     private GradientDrawable shape(int color, int radius, int stroke, int strokeColor) {
         GradientDrawable d = new GradientDrawable();
@@ -972,198 +936,6 @@ public class MainActivity extends Activity {
     private int dp(float value) {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
-    private void showChat() {
-        setupPage = 1;
-
-        // Edge-to-Edge: keep system bars visible and handle their insets.
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(false);
-            getWindow().setStatusBarColor(Color.TRANSPARENT);
-            getWindow().setNavigationBarColor(Color.TRANSPARENT);
-            getWindow().setStatusBarContrastEnforced(false);
-            getWindow().setNavigationBarContrastEnforced(false);
-
-            android.view.WindowInsetsController controller =
-                getWindow().getInsetsController();
-            if (controller != null) {
-                controller.show(android.view.WindowInsets.Type.systemBars());
-            }
-        } else {
-            getWindow().setStatusBarColor(bg);
-            getWindow().setNavigationBarColor(bg);
-            getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
-                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            );
-        }
-
-        base();
-
-        // Premium navy, royal blue and subtle warm-gold background.
-        GradientDrawable premiumBg = new GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            new int[]{
-                0xff040714,
-                0xff0b1a35,
-                0xff171a2b,
-                0xff211d25
-            }
-        );
-        root.setBackground(premiumBg);
-
-        // Apply visible system-bar, display-cutout and keyboard insets.
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                int bars = android.view.WindowInsets.Type.statusBars()
-                    | android.view.WindowInsets.Type.navigationBars()
-                    | android.view.WindowInsets.Type.displayCutout();
-
-                android.graphics.Insets safe = insets.getInsets(bars);
-                int imeBottom = insets.getInsets(
-                    android.view.WindowInsets.Type.ime()
-                ).bottom;
-
-                page.setPadding(
-                    dp(22), safe.top + dp(12),
-                    dp(22), Math.max(safe.bottom, imeBottom) + dp(12)
-                );
-                return insets;
-            });
-        } else {
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                page.setPadding(
-                    dp(22), insets.getSystemWindowInsetTop() + dp(12),
-                    dp(22), insets.getSystemWindowInsetBottom() + dp(12)
-                );
-                return insets;
-            });
-        }
-        root.requestApplyInsets();
-
-        LinearLayout header = row();
-        header.setPadding(dp(4), dp(8), dp(4), dp(4));
-
-        TextView menu = text("☰", 24, cyan, true);
-        menu.setBackground(shape(0xff172b50, dp(21), dp(1), 0xff4b9cff));
-        menu.setElevation(dp(5));
-        header.addView(menu, new LinearLayout.LayoutParams(dp(46),dp(46)));
-        menu.setOnClickListener(v -> { });
-
-        header.addView(orb(22), new LinearLayout.LayoutParams(42,42));
-
-        header.addView(text("⋮", 26, Color.WHITE, true),
-            new LinearLayout.LayoutParams(35,45));
-
-        page.addView(header);
-
-        networkStatusBanner = text(
-            "No internet connection. Check Wi-Fi or mobile data.",
-            12, 0xffffc2ce, true
-        );
-        networkStatusBanner.setPadding(
-            dp(12), dp(10), dp(12), dp(10)
-        );
-        networkStatusBanner.setBackground(
-            shape(0xff39202d, dp(13), dp(1), 0xffa34d69)
-        );
-
-        page.addView(
-            networkStatusBanner,
-            new LinearLayout.LayoutParams(-1, -2)
-        );
-
-        updateInternetStatus(hasInternetConnection());
-
-        gap(page, 6);
-        page.addView(text("✦", 46, cyan, true));
-        page.addView(text("Good evening", 24, Color.WHITE, true));
-        page.addView(text("How can I help you today?", 14, 0xffaab8df, false));
-
-
-        chatScroll = new ScrollView(this);
-        chatScroll.setFillViewport(false);
-        chatMessages = column();
-        chatMessages.setGravity(Gravity.TOP);
-        chatMessages.setPadding(0, dp(8), 0, dp(12));
-        chatScroll.addView(chatMessages, new ScrollView.LayoutParams(-1, -2));
-        page.addView(chatScroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        TextView welcome = text(
-            "السلام علیکم! میں لائبہ ہوں۔\nآپ کی ذاتی AI اسسٹنٹ۔",
-            14, 0xffe7efff, false);
-        welcome.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        welcome.setPadding(dp(14), dp(12), dp(14), dp(12));
-        welcome.setBackground(shape(
-            0xff192640, dp(18), dp(1), 0xff30496c));
-        chatMessages.addView(welcome,
-            new LinearLayout.LayoutParams(-1, -2));
-
-        LinearLayout composer = row();
-        composer.setPadding(dp(10), dp(6), dp(8), dp(6));
-        composer.setBackground(shape(0xff171e38, dp(28), 1, 0xff354568));
-
-        TextView plus = text("＋", 25, 0xffc5d4f5, false);
-        plus.setBackground(shape(0xff222d4b, dp(20), 1, 0xff354568));
-        composer.addView(plus, new LinearLayout.LayoutParams(dp(42), dp(42)));
-
-        EditText input = new EditText(this);
-        input.setHint("Message Laiba…");
-        input.setHintTextColor(0xff929fbe);
-        input.setTextColor(Color.WHITE);
-        input.setTextSize(16);
-        input.setSingleLine(false);
-        input.setMaxLines(4);
-        input.setMinLines(1);
-        input.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
-        input.setPadding(dp(12), dp(8), dp(8), dp(8));
-        input.setBackgroundColor(Color.TRANSPARENT);
-        composer.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
-
-        TextView mic = text("🎙", 19, Color.WHITE, false);
-        composer.addView(mic, new LinearLayout.LayoutParams(dp(40), dp(44)));
-
-        FrameLayout actionSlot = new FrameLayout(this);
-
-        TextView call = text("☎", 18, Color.WHITE, true);
-        call.setGravity(Gravity.CENTER);
-        call.setBackground(shape(0xff142d68, dp(22), 1, 0xff315bce));
-        call.setOnClickListener(v -> showCallScreen());
-
-        TextView send = text("↑", 24, Color.WHITE, true);
-        send.setBackground(shape(0xff3185ff, dp(24), 0, 0));
-        send.setElevation(dp(3));
-
-        actionSlot.addView(call, new FrameLayout.LayoutParams(
-            dp(40), dp(40), Gravity.CENTER));
-        actionSlot.addView(send, new FrameLayout.LayoutParams(
-            dp(44), dp(44), Gravity.CENTER));
-
-        send.setVisibility(View.GONE);
-        composer.addView(actionSlot,
-            new LinearLayout.LayoutParams(dp(44), dp(44)));
-
-
-        send.setOnClickListener(v -> { });
-
-        input.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(
-                CharSequence s, int start, int count, int after) {}
-
-            @Override public void onTextChanged(
-                CharSequence s, int start, int before, int count) {
-                boolean hasText = s != null && s.toString().trim().length() > 0;
-                call.setVisibility(hasText ? View.GONE : View.VISIBLE);
-                send.setVisibility(hasText ? View.VISIBLE : View.GONE);
-                send.setText("↑");
-            }
-
-            @Override public void afterTextChanged(
-                android.text.Editable s) {}
-        });
-
-        page.addView(composer, new LinearLayout.LayoutParams(-1, -2));
-        gap(page, 8);
-    }
 
 
 
@@ -1198,7 +970,7 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if (setupPage == 3) {
             // Keep the user on the Call Interface.
-        } else if (setupPage == 1 || setupPage == 2) {
+        } else if (setupPage == 2) {
             showVerification();
         } else if (setupPage == 0) {
             // Verification cannot be bypassed.
