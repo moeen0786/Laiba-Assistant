@@ -516,7 +516,6 @@ public final class GeminiAudioEngine {
                             offset += written;
                             totalSamplesWritten += written;
                         }
-                    }
                     continue;
                 }
                 if (listener != null) {
