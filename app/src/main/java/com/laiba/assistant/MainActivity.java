@@ -45,22 +45,12 @@ public class MainActivity extends Activity {
     private final int purple = Color.rgb(151, 65, 255);
     private FrameLayout root;
     private LinearLayout page;
-    private int menuState = 0;
     private int setupPage = 0;
     private LinearLayout chatMessages;
     private ScrollView chatScroll;
-    private boolean chatSending = false;
-    private View chatLoadingIndicator;
-    private LaibaChatEngine.Request activeChatRequest;
-    private TextView chatSendButton;
-    private LinearLayout streamingBubble;
-    private String streamingReplyText = "";
     private InternetConnectionManager internetConnectionManager;
     private TextView networkStatusBanner;
-    private EditText chatInput;
-    private GeminiLiveCallClient liveCallClient;
     private TextView callStatusText;
-    private TextView callMuteButton;
 
 
 
@@ -83,13 +73,10 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        stopLiveCall();
         super.onDestroy();
     }
 
     @Override protected void onStop() {
-        stopLiveCall();
-
         if (internetConnectionManager != null) {
             internetConnectionManager.stop();
         }
@@ -677,32 +664,20 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 String key = loadApiKeySecurely();
-                if (key == null || key.trim().isEmpty()) {
-                    runOnUiThread(this::showVerification);
-                    return;
-                }
 
-                if (!hasInternetConnection()) {
-                    runOnUiThread(this::showChat);
-                    return;
-                }
-
-                if (!verifyGoogleApiKey(key)) {
+                if (key == null || key.trim().isEmpty()
+                        || !hasInternetConnection()
+                        || !verifyGoogleApiKey(key)) {
                     runOnUiThread(this::showVerification);
                     return;
                 }
 
                 runOnUiThread(this::showChat);
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    if (hasInternetConnection()) {
-                        showVerification();
-                    } else {
-                        showChat();
-                    }
-                });
+
+            } catch (Exception error) {
+                runOnUiThread(this::showVerification);
             }
-        }).start();
+        }, "Laiba-Gemini-Verification").start();
     }
 
     private boolean verifyGoogleApiKey(String apiKey) throws Exception {
@@ -830,6 +805,7 @@ public class MainActivity extends Activity {
     }
 
     private void showCallScreen() {
+        setupPage = 3;
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
         getWindow().getDecorView().setSystemUiVisibility(
@@ -854,7 +830,7 @@ public class MainActivity extends Activity {
 
         page.addView(text("Laiba", 25, Color.WHITE, true));
         gap(page, dp(8));
-        callStatusText = text("Voice", 14, 0xffaab8df, false);
+        callStatusText = text("Call Mode", 14, 0xffaab8df, false);
         page.addView(callStatusText);
         gap(page, dp(20));
 
@@ -869,7 +845,6 @@ public class MainActivity extends Activity {
         controls.setGravity(Gravity.CENTER);
 
         TextView mute = text("🎙", 25, Color.WHITE, true);
-        callMuteButton = mute;
         mute.setGravity(Gravity.CENTER);
         mute.setBackground(shape(0xff26334f, dp(34), dp(1), 0xff52658e));
         mute.setContentDescription("Mute microphone");
@@ -894,152 +869,26 @@ public class MainActivity extends Activity {
         page.addView(bottomSpace, new LinearLayout.LayoutParams(1, 0, 0.25f));
 
         mute.setOnClickListener(v -> {
-            if (liveCallClient == null) return;
-
-            boolean next = !liveCallClient.isMuted();
-            liveCallClient.setMuted(next);
-            mute.setText(next ? "🔇" : "🎙");
+            boolean muted = "🎙".contentEquals(mute.getText());
+            mute.setText(muted ? "🔇" : "🎙");
             mute.setBackground(shape(
-                next ? 0xff48516a : 0xff26334f,
-                dp(34), dp(1), next ? 0xffaab8df : 0xff52658e));
+                muted ? 0xff48516a : 0xff26334f,
+                dp(34), dp(1),
+                muted ? 0xffaab8df : 0xff52658e));
         });
 
-        close.setOnClickListener(v -> {
-            stopLiveCall();
-            showChat();
-        });
+        close.setOnClickListener(v -> showChat());
 
-        startLiveCall();
     }
 
 
-    private void startLiveCall() {
-        if (android.os.Build.VERSION.SDK_INT >= 23 &&
-                checkSelfPermission(
-                    android.Manifest.permission.RECORD_AUDIO) !=
-                    android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(
-                new String[]{android.Manifest.permission.RECORD_AUDIO},
-                7314);
-            if (callStatusText != null) {
-                callStatusText.setText("Microphone permission required");
-            }
-            return;
-        }
 
-        connectGeminiLiveCall();
-    }
 
-    @Override
-    public void onRequestPermissionsResult(
-            int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(
-            requestCode, permissions, grantResults);
 
-        if (requestCode != 7314) return;
 
-        if (grantResults.length > 0 &&
-                grantResults[0] ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            connectGeminiLiveCall();
-        } else {
-            if (callStatusText != null) {
-                callStatusText.setText("Microphone permission denied");
-            }
-            android.widget.Toast.makeText(
-                this, "Call Mode requires microphone permission.",
-                android.widget.Toast.LENGTH_LONG).show();
-        }
-    }
 
-    private void connectGeminiLiveCall() {
-        if (liveCallClient != null) return;
 
-        if (!hasInternetConnection()) {
-            if (callStatusText != null) {
-                callStatusText.setText("Internet connection required");
-            }
-            return;
-        }
 
-        if (callStatusText != null) {
-            callStatusText.setText("Loading secure Gemini API key...");
-        }
-
-        new Thread(() -> {
-            try {
-                String apiKey = loadApiKeySecurely();
-                if (apiKey == null || apiKey.trim().isEmpty()) {
-                    runOnUiThread(() -> {
-                        if (callStatusText != null) {
-                            callStatusText.setText("Gemini API key not found");
-                        }
-                    });
-                    return;
-                }
-
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-
-                    GeminiLiveCallClient client =
-                        new GeminiLiveCallClient(
-                            new GeminiLiveCallClient.Callback() {
-                                @Override public void onStatus(String status) {
-                                    runOnUiThread(() -> {
-                                        if (callStatusText != null) {
-                                            callStatusText.setText(status);
-                                        }
-                                    });
-                                }
-
-                                @Override public void onTranscript(
-                                        String text, boolean fromLaiba) {
-                                    runOnUiThread(() -> {
-                                        if (callStatusText != null) {
-                                            callStatusText.setText(
-                                                (fromLaiba ? "Laiba: " : "You: ")
-                                                    + text);
-                                        }
-                                    });
-                                }
-
-                                @Override public void onError(String error) {
-                                    runOnUiThread(() -> {
-                                        if (callStatusText != null) {
-                                            callStatusText.setText(error);
-                                        }
-                                        stopLiveCall();
-                                    });
-                                }
-                            });
-
-                    client.setContext(getApplicationContext());
-                    liveCallClient = client;
-                    client.start(apiKey);
-                });
-
-            } catch (Exception error) {
-                runOnUiThread(() -> {
-                    if (callStatusText != null) {
-                        callStatusText.setText(
-                            "Could not load secure Gemini API key");
-                    }
-                });
-            }
-        }, "Laiba-Live-Key-Loader").start();
-    }
-
-    private void stopLiveCall() {
-        GeminiLiveCallClient client = liveCallClient;
-        liveCallClient = null;
-
-        if (client != null) {
-            client.close();
-        }
-
-        callMuteButton = null;
-        callStatusText = null;
-    }
 
     private class CallOrbView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1106,8 +955,7 @@ public class MainActivity extends Activity {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
     private void showChat() {
-        menuState = 0;
-        setupPage = -1;
+        setupPage = 1;
 
         // Edge-to-Edge: keep system bars visible and handle their insets.
         if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -1182,7 +1030,7 @@ public class MainActivity extends Activity {
         menu.setBackground(shape(0xff172b50, dp(21), dp(1), 0xff4b9cff));
         menu.setElevation(dp(5));
         header.addView(menu, new LinearLayout.LayoutParams(dp(46),dp(46)));
-        menu.setOnClickListener(v -> showMenu());
+        menu.setOnClickListener(v -> { });
 
         header.addView(orb(22), new LinearLayout.LayoutParams(42,42));
 
@@ -1218,12 +1066,19 @@ public class MainActivity extends Activity {
         chatScroll = new ScrollView(this);
         chatScroll.setFillViewport(false);
         chatMessages = column();
-        chatLoadingIndicator = null;
         chatMessages.setGravity(Gravity.TOP);
         chatMessages.setPadding(0, dp(8), 0, dp(12));
         chatScroll.addView(chatMessages, new ScrollView.LayoutParams(-1, -2));
         page.addView(chatScroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        renderChatHistory();
+        TextView welcome = text(
+            "السلام علیکم! میں لائبہ ہوں۔\nآپ کی ذاتی AI اسسٹنٹ۔",
+            14, 0xffe7efff, false);
+        welcome.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        welcome.setPadding(dp(14), dp(12), dp(14), dp(12));
+        welcome.setBackground(shape(
+            0xff192640, dp(18), dp(1), 0xff30496c));
+        chatMessages.addView(welcome,
+            new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout composer = row();
         composer.setPadding(dp(10), dp(6), dp(8), dp(6));
@@ -1234,7 +1089,6 @@ public class MainActivity extends Activity {
         composer.addView(plus, new LinearLayout.LayoutParams(dp(42), dp(42)));
 
         EditText input = new EditText(this);
-        chatInput = input;
         input.setHint("Message Laiba…");
         input.setHintTextColor(0xff929fbe);
         input.setTextColor(Color.WHITE);
@@ -1258,7 +1112,6 @@ public class MainActivity extends Activity {
         call.setOnClickListener(v -> showCallScreen());
 
         TextView send = text("↑", 24, Color.WHITE, true);
-        chatSendButton = send;
         send.setBackground(shape(0xff3185ff, dp(24), 0, 0));
         send.setElevation(dp(3));
 
@@ -1272,18 +1125,7 @@ public class MainActivity extends Activity {
             new LinearLayout.LayoutParams(dp(44), dp(44)));
 
 
-        send.setOnClickListener(v -> {
-            if (chatSending) {
-                LaibaChatEngine.Request running = activeChatRequest;
-                if (running != null) running.cancel();
-                return;
-            }
-
-            String message = input.getText().toString().trim();
-            if (message.isEmpty()) return;
-            input.setText("");
-            sendChatMessage(message);
-        });
+        send.setOnClickListener(v -> { });
 
         input.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(
@@ -1292,9 +1134,9 @@ public class MainActivity extends Activity {
             @Override public void onTextChanged(
                 CharSequence s, int start, int before, int count) {
                 boolean hasText = s != null && s.toString().trim().length() > 0;
-                call.setVisibility(hasText || chatSending ? View.GONE : View.VISIBLE);
-                send.setVisibility(hasText || chatSending ? View.VISIBLE : View.GONE);
-                send.setText(chatSending ? "■" : "↑");
+                call.setVisibility(hasText ? View.GONE : View.VISIBLE);
+                send.setVisibility(hasText ? View.VISIBLE : View.GONE);
+                send.setText("↑");
             }
 
             @Override public void afterTextChanged(
@@ -1306,583 +1148,42 @@ public class MainActivity extends Activity {
     }
 
 
-    private void renderChatHistory() {
-        if (chatMessages == null) return;
-        chatMessages.removeAllViews();
-        org.json.JSONArray items = LaibaChatEngine.history(this);
-        if (items.length() == 0) {
-            TextView welcome = text(
-                "السلام علیکم! میں لائبہ ہوں۔\nآپ کی ذاتی AI اسسٹنٹ۔ بتائیے، آج میں آپ کی کیا مدد کر سکتی ہوں؟",
-                14, 0xffe7efff, false);
-            welcome.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-            welcome.setPadding(dp(14), dp(12), dp(14), dp(12));
-            welcome.setBackground(shape(0xff192640, dp(18), dp(1), 0xff30496c));
-            chatMessages.addView(welcome, new LinearLayout.LayoutParams(-1, -2));
-        }
-        for (int i = 0; i < items.length(); i++) {
-            org.json.JSONObject item = items.optJSONObject(i);
-            if (item == null) continue;
-            addChatBubble(item.optString("text"),
-                "user".equals(item.optString("role")));
-        }
-        if (chatScroll != null) chatScroll.post(() ->
-            chatScroll.fullScroll(View.FOCUS_DOWN));
-    }
 
-    private View addChatBubble(String value, boolean user) {
-        View bubble;
 
-        if (user) {
-            TextView userBubble = text(value, 14, Color.WHITE, false);
-            userBubble.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-            userBubble.setTextIsSelectable(true);
-            userBubble.setPadding(dp(14), dp(11), dp(14), dp(11));
-            userBubble.setBackground(shape(
-                0xff174b91, dp(18), dp(1), 0xff367fd0));
-            bubble = userBubble;
 
-        } else {
-            LinearLayout assistantBubble = new LinearLayout(this);
-            assistantBubble.setOrientation(LinearLayout.VERTICAL);
-            assistantBubble.setGravity(Gravity.LEFT | Gravity.TOP);
-            assistantBubble.setPadding(
-                dp(14), dp(11), dp(14), dp(11));
-            assistantBubble.setBackground(shape(
-                0xff192640, dp(18), dp(1), 0xff30496c));
 
-            ChatMessageRenderer.populate(
-                assistantBubble, this, value,
-                0xffe7efff, 0xff101a31, 0xffa9e7ff, cyan);
 
-            bubble = assistantBubble;
-        }
 
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-            user ? (int)(getResources().getDisplayMetrics().widthPixels * .82f) : -1,
-            -2);
-        lp.gravity = user ? Gravity.RIGHT : Gravity.LEFT;
-        lp.bottomMargin = dp(10);
-        chatMessages.addView(bubble, lp);
-        return bubble;
-    }
 
-    private void removePendingChatBubble(View bubble) {
-        if (bubble != null && bubble.getParent() instanceof ViewGroup) {
-            ((ViewGroup) bubble.getParent()).removeView(bubble);
-        }
-    }
 
-    private void showChatLoadingIndicator() {
-        if (chatMessages == null || chatLoadingIndicator != null) return;
 
-        LinearLayout loadingRow = row();
-        loadingRow.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
 
-        SplashOrbView logo = new SplashOrbView(24f);
-        loadingRow.addView(logo,
-            new LinearLayout.LayoutParams(dp(92), dp(68)));
 
-        LinearLayout.LayoutParams params =
-            new LinearLayout.LayoutParams(-1, -2);
-        params.gravity = Gravity.LEFT;
-        params.bottomMargin = dp(10);
-        chatMessages.addView(loadingRow, params);
-        chatLoadingIndicator = loadingRow;
 
-        if (chatScroll != null) chatScroll.post(() ->
-            chatScroll.fullScroll(View.FOCUS_DOWN));
-    }
 
-    private void removeChatLoadingIndicator() {
-        if (chatLoadingIndicator == null) return;
-        View indicator = chatLoadingIndicator;
-        chatLoadingIndicator = null;
-        if (indicator.getParent() instanceof ViewGroup) {
-            ((ViewGroup) indicator.getParent()).removeView(indicator);
-        }
-    }
 
-    private void restoreFailedMessage(String message) {
-        if (chatInput == null) return;
 
-        if (chatInput.getText().toString().trim().isEmpty()) {
-            chatInput.setText(message);
-            chatInput.setSelection(chatInput.getText().length());
-        }
-    }
 
-    private void sendChatMessage(String message) {
 
-        final View pendingUserBubble = addChatBubble(message, true);
-        if (chatScroll != null) chatScroll.post(() ->
-            chatScroll.fullScroll(View.FOCUS_DOWN));
 
-        chatSending = true;
-        if (chatSendButton != null) {
-            chatSendButton.setText("■");
-            chatSendButton.setVisibility(View.VISIBLE);
-        }
 
-        showChatLoadingIndicator();
 
-        // Local recall runs first in the background.
-        // The API key is loaded only if Gemini fallback is needed.
-        activeChatRequest = LaibaChatEngine.sendWithApiKeyProvider(
-            this, () -> loadApiKeySecurely(), message,
-            new LaibaChatEngine.Callback() {
 
-            @Override public void onStream(String partialReply) {
-                runOnUiThread(() -> {
-                    if (!chatSending) return;
 
-                    removeChatLoadingIndicator();
 
-                    if (partialReply == null || partialReply.isEmpty()) {
-                        if (streamingBubble != null) {
-                            if (streamingBubble.getParent() instanceof ViewGroup) {
-                                ((ViewGroup) streamingBubble.getParent())
-                                    .removeView(streamingBubble);
-                            }
-                            streamingBubble = null;
-                        }
-                        streamingReplyText = "";
-                        return;
-                    }
 
-                    streamingReplyText = partialReply;
 
-                    if (streamingBubble == null) {
-                        streamingBubble = new LinearLayout(
-                            MainActivity.this);
-                        streamingBubble.setOrientation(
-                            LinearLayout.VERTICAL);
-                        streamingBubble.setGravity(
-                            Gravity.LEFT | Gravity.TOP);
-                        streamingBubble.setPadding(
-                            dp(14), dp(11), dp(14), dp(11));
-                        streamingBubble.setBackground(shape(
-                            0xff192640, dp(18), dp(1), 0xff30496c));
 
-                        LinearLayout.LayoutParams params =
-                            new LinearLayout.LayoutParams(-1, -2);
-                        params.gravity = Gravity.LEFT;
-                        params.bottomMargin = dp(10);
-                        chatMessages.addView(streamingBubble, params);
-                    }
 
-                    ChatMessageRenderer.populate(
-                        streamingBubble, MainActivity.this,
-                        partialReply + "▍",
-                        0xffe7efff, 0xff101a31, 0xffa9e7ff, cyan);
 
-                    if (chatScroll != null) chatScroll.post(() ->
-                        chatScroll.fullScroll(View.FOCUS_DOWN));
-                });
-            }
-
-            @Override public void onReply(String reply) {
-                runOnUiThread(() -> {
-                    removeChatLoadingIndicator();
-                    chatSending = false;
-                    activeChatRequest = null;
-
-                    if (streamingBubble != null) {
-                        ChatMessageRenderer.populate(
-                            streamingBubble, MainActivity.this, reply,
-                            0xffe7efff, 0xff101a31, 0xffa9e7ff, cyan);
-                        streamingBubble = null;
-                        streamingReplyText = "";
-                    } else {
-                        addChatBubble(reply, false);
-                    }
-
-                    if (chatSendButton != null) {
-                        chatSendButton.setText("↑");
-                        chatSendButton.setVisibility(View.GONE);
-                    }
-
-                    if (chatScroll != null) chatScroll.post(() ->
-                        chatScroll.fullScroll(View.FOCUS_DOWN));
-                });
-            }
-
-            @Override public void onError(String error) {
-                runOnUiThread(() -> {
-                    removeChatLoadingIndicator();
-                    chatSending = false;
-                    activeChatRequest = null;
-                    removePendingChatBubble(pendingUserBubble);
-
-                    if (streamingBubble != null) {
-                        ChatMessageRenderer.populate(
-                            streamingBubble, MainActivity.this,
-                            streamingReplyText +
-                                "\n\nConnection interrupted: " + error,
-                            0xffe7efff, 0xff101a31, 0xffa9e7ff, cyan);
-                        streamingBubble = null;
-                        streamingReplyText = "";
-                    } else {
-                        addChatBubble(
-                            "پیغام بھیجنے میں مسئلہ ہوا: " + error, false);
-                    }
-
-                    if (chatSendButton != null) {
-                        chatSendButton.setText("↑");
-                        chatSendButton.setVisibility(View.GONE);
-                    }
-
-                    restoreFailedMessage(message);
-                });
-            }
-
-            @Override public void onCancelled() {
-                runOnUiThread(() -> {
-                    removeChatLoadingIndicator();
-                    chatSending = false;
-                    activeChatRequest = null;
-                    removePendingChatBubble(pendingUserBubble);
-
-                    if (streamingBubble != null) {
-                        String partial = streamingReplyText;
-                        ChatMessageRenderer.populate(
-                            streamingBubble, MainActivity.this,
-                            partial.isEmpty() ? "Generation stopped." :
-                                partial + "\n\n[Generation stopped]",
-                            0xffe7efff, 0xff101a31, 0xffa9e7ff, cyan);
-                        streamingBubble = null;
-                        streamingReplyText = "";
-                    }
-
-                    if (chatSendButton != null) {
-                        chatSendButton.setText("↑");
-                        chatSendButton.setVisibility(View.GONE);
-                    }
-
-                    restoreFailedMessage(message);
-                });
-            }
-        });
-    }
-
-    private void addMenuItem(LinearLayout target, String symbol,
-                             String title, String description) {
-        LinearLayout card = row();
-        card.setPadding(dp(15), dp(14), dp(13), dp(14));
-        card.setBackground(shape(0xff152344, dp(20), dp(1), 0xff31558c));
-        card.setElevation(dp(3));
-
-        TextView icon = text(symbol, 25, cyan, true);
-        icon.setBackground(shape(0xff203b68, dp(16), dp(1), 0xff3279c8));
-        card.addView(icon, new LinearLayout.LayoutParams(dp(52), dp(52)));
-
-        LinearLayout labels = column();
-        labels.setGravity(Gravity.CENTER_VERTICAL);
-        labels.setPadding(dp(14), 0, 0, 0);
-        labels.addView(text(title, 16, Color.WHITE, true));
-        TextView sub = text(description, 11, 0xffaab8df, false);
-        sub.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        labels.addView(sub);
-        card.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-
-        card.addView(text("›", 29, cyan, true),
-            new LinearLayout.LayoutParams(dp(25), dp(45)));
-
-        LinearLayout.LayoutParams lp =
-            new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(13);
-        target.addView(card, lp);
-        card.setOnClickListener(v -> {
-            if ("Chat History".equals(title)) showChatHistory();
-            else if ("Token Usage".equals(title)) showTokenUsage();
-            else showMenuPreview(title, description, symbol);
-        });
-    }
-
-    private void showMenu() {
-        menuState = 1;
-        base();
-
-        LinearLayout header = row();
-        TextView back = createBackButton();
-        header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        back.setOnClickListener(v -> showChat());
-
-        LinearLayout heading = column();
-        heading.setGravity(Gravity.CENTER_VERTICAL);
-        heading.addView(text("LAIBA AI", 17, Color.WHITE, true));
-        heading.addView(text("COMMAND CENTER", 10, cyan, true));
-        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        header.addView(orb(20), new LinearLayout.LayoutParams(dp(42), dp(42)));
-        page.addView(header);
-
-        gap(page, 24);
-        LinearLayout hero = column();
-        hero.setGravity(Gravity.LEFT);
-        hero.setPadding(dp(18), dp(20), dp(18), dp(20));
-        hero.setBackground(shape(0xff111d3d, dp(24), dp(1), 0xff294d82));
-        hero.addView(text("✦  YOUR SPACE", 12, cyan, true));
-        gap(hero, 8);
-        TextView title = text("Your Space.", 27, Color.WHITE, true);
-        title.setGravity(Gravity.LEFT);
-        hero.addView(title);
-        TextView sub = text("Manage your Laiba experience.", 13, 0xffaab8df, false);
-        sub.setGravity(Gravity.LEFT);
-        hero.addView(sub);
-        page.addView(hero, new LinearLayout.LayoutParams(-1, -2));
-
-        gap(page, 20);
-        TextView section = text("EXPLORE YOUR LAIBA", 11, 0xff8fa9d8, true);
-        section.setGravity(Gravity.LEFT);
-        page.addView(section);
-        gap(page, 12);
-
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout items = column();
-        items.setPadding(dp(1), dp(2), dp(1), dp(12));
-        addMenuItem(items, "◷", "Chat History", "Past conversations");
-        addMenuItem(items, "◈", "Token Usage", "API tokens and usage analytics");
-        addMenuItem(items, "◉", "Call History", "Voice sessions");
-        addMenuItem(items, "✧", "AI Tools", "Your smart toolkit");
-        addMenuItem(items, "⚙", "Settings", "Personalize Laiba");
-        scroll.addView(items);
-        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        gap(page, 8);
-        page.addView(text("LAIBA  •  PERSONAL AI", 10, 0xff7187b8, true));
-    }
-
-
-    private void showChatHistory() {
-        menuState = 2;
-        base();
-        LinearLayout header = row();
-        TextView back = createBackButton();
-        header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        back.setOnClickListener(v -> showMenu());
-        header.addView(text("CHAT HISTORY", 16, Color.WHITE, true));
-        page.addView(header);
-        gap(page, dp(12));
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout list = column();
-        list.setGravity(Gravity.TOP);
-        org.json.JSONArray items = LaibaChatEngine.history(this);
-        for (int i = 0; i < items.length(); i++) {
-            org.json.JSONObject item = items.optJSONObject(i);
-            if (item == null) continue;
-            TextView line = text(
-                ("user".equals(item.optString("role")) ? "You: " : "Laiba: ") +
-                item.optString("text"), 13, 0xffe7efff, false);
-            line.setGravity(Gravity.LEFT);
-            line.setPadding(dp(12), dp(10), dp(12), dp(10));
-            line.setBackground(shape(0xff192640, dp(14), 1, 0xff30496c));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.bottomMargin = dp(7);
-            list.addView(line, lp);
-        }
-        if (items.length() == 0)
-            list.addView(text("No saved messages yet.", 14, 0xffaab8df, false));
-        scroll.addView(list);
-        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-    }
-
-    private String usageNumber(long value) {
-        return String.format(java.util.Locale.US, "%,d", value);
-    }
-
-    private void usageMetric(
-            LinearLayout target, String title, String value, String subtitle) {
-
-        LinearLayout card = column();
-        card.setGravity(Gravity.LEFT);
-        card.setPadding(dp(14), dp(14), dp(14), dp(14));
-        card.setBackground(shape(
-                0xff152344, dp(17), dp(1), 0xff31558c));
-
-        TextView heading = text(title, 12, 0xffaab8df, true);
-        heading.setGravity(Gravity.LEFT);
-        card.addView(heading);
-
-        TextView number = text(value, 22, Color.WHITE, true);
-        number.setGravity(Gravity.LEFT);
-        card.addView(number);
-
-        TextView detail = text(subtitle, 10, 0xffaab8df, false);
-        detail.setGravity(Gravity.LEFT);
-        card.addView(detail);
-
-        LinearLayout.LayoutParams lp =
-                new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(9);
-        target.addView(card, lp);
-    }
-
-    private void showTokenUsage() {
-        menuState = 2;
-        base();
-
-        LinearLayout header = row();
-        TextView back = createBackButton();
-        header.addView(back,
-                new LinearLayout.LayoutParams(dp(48), dp(48)));
-        back.setOnClickListener(v -> showMenu());
-
-        header.addView(text("TOKEN USAGE", 16, Color.WHITE, true));
-        page.addView(header);
-        gap(page, dp(12));
-
-        org.json.JSONObject stats = TokenUsageManager.summary(this);
-
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout content = column();
-        content.setGravity(Gravity.TOP);
-        content.setPadding(0, dp(3), 0, dp(12));
-
-        content.addView(text(
-                "GEMINI API ANALYTICS", 11, cyan, true));
-        gap(content, dp(12));
-
-        usageMetric(content, "TODAY",
-                usageNumber(stats.optLong("dayTotal", 0)),
-                "Input: " + usageNumber(stats.optLong("dayInput", 0))
-                        + "  •  Output: "
-                        + usageNumber(stats.optLong("dayOutput", 0)));
-
-        usageMetric(content, "THIS WEEK",
-                usageNumber(stats.optLong("weekTotal", 0)),
-                "Input: " + usageNumber(stats.optLong("weekInput", 0))
-                        + "  •  Output: "
-                        + usageNumber(stats.optLong("weekOutput", 0)));
-
-        usageMetric(content, "THIS MONTH",
-                usageNumber(stats.optLong("monthTotal", 0)),
-                "Input: " + usageNumber(stats.optLong("monthInput", 0))
-                        + "  •  Output: "
-                        + usageNumber(stats.optLong("monthOutput", 0)));
-
-        gap(content, dp(8));
-        content.addView(text(
-                "REQUEST STATISTICS", 11, cyan, true));
-        gap(content, dp(10));
-
-        usageMetric(content, "API REQUESTS",
-                usageNumber(stats.optLong("requests", 0)),
-                "Successful: " + usageNumber(stats.optLong("successful", 0))
-                        + "  •  Failed: "
-                        + usageNumber(stats.optLong("failures", 0)));
-
-        usageMetric(content, "USAGE DATA NOT PROVIDED",
-                usageNumber(stats.optLong("unknownUsage", 0)),
-                "Requests for which Gemini did not return token metadata.");
-
-        gap(content, dp(8));
-        content.addView(text(
-                "RECENT API ACTIVITY", 11, cyan, true));
-        gap(content, dp(8));
-
-        org.json.JSONArray records = TokenUsageManager.records(this);
-        int shown = 0;
-
-        for (int i = records.length() - 1; i >= 0 && shown < 12; i--) {
-            org.json.JSONObject item = records.optJSONObject(i);
-            if (item == null) continue;
-
-            boolean success = item.optBoolean("success", false);
-            long timestamp = item.optLong("timestamp", 0);
-
-            String date = android.text.format.DateFormat.format(
-                    "dd MMM, HH:mm", timestamp).toString();
-
-            String tokens = item.optLong("totalTokens", -1) < 0
-                    ? "Token count unavailable"
-                    : usageNumber(item.optLong("totalTokens", 0))
-                            + " tokens";
-
-            String status = success ? "SUCCESS" : "FAILED";
-
-            TextView line = text(
-                    status + "  •  " + date + "\n" + tokens
-                            + "  •  Attempts: "
-                            + item.optInt("attempts", 0),
-                    12, success ? 0xffa9e7ff : 0xffffa8b5, false);
-
-            line.setGravity(Gravity.LEFT);
-            line.setPadding(dp(12), dp(11), dp(12), dp(11));
-            line.setBackground(shape(
-                    0xff192640, dp(13), dp(1), 0xff30496c));
-
-            LinearLayout.LayoutParams lp =
-                    new LinearLayout.LayoutParams(-1, -2);
-            lp.bottomMargin = dp(7);
-            content.addView(line, lp);
-            shown++;
-        }
-
-        if (shown == 0) {
-            content.addView(text(
-                    "No API activity recorded yet.",
-                    13, 0xffaab8df, false));
-        }
-
-        gap(content, dp(10));
-        content.addView(text(
-                "Token counts are based on Gemini usageMetadata. "
-                        + "Unavailable counts are not estimated. "
-                        + "No chat messages or API keys are stored here.",
-                11, 0xff8296c2, false));
-
-        scroll.addView(content);
-        page.addView(scroll,
-                new LinearLayout.LayoutParams(-1, 0, 1));
-    }
-
-    private void showMenuPreview(String title, String description, String symbol) {
-        menuState = 2;
-        base();
-
-        LinearLayout header = row();
-        TextView back = createBackButton();
-        header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        back.setOnClickListener(v -> showMenu());
-        header.addView(text("COMMAND CENTER", 14, Color.WHITE, true));
-        page.addView(header);
-
-        View spacer = new View(this);
-        page.addView(spacer, new LinearLayout.LayoutParams(1, 0, 0.35f));
-
-        TextView icon = text(symbol, 48, cyan, true);
-        icon.setBackground(shape(0xff152d57, dp(30), dp(1), 0xff3279c8));
-        page.addView(icon, new LinearLayout.LayoutParams(dp(104), dp(104)));
-
-        gap(page, 22);
-        page.addView(text(title, 25, Color.WHITE, true));
-        gap(page, 7);
-        page.addView(text(description, 14, 0xffaab8df, false));
-        gap(page, 18);
-        page.addView(text("This section is a UI preview.", 12, 0xff7187b8, false));
-        gap(page, 25);
-
-
-        View bottom = new View(this);
-        page.addView(bottom, new LinearLayout.LayoutParams(1, 0, 0.45f));
-    }
 
     @Override public void onBackPressed() {
-        if (liveCallClient != null) {
-            stopLiveCall();
+        if (setupPage == 3) {
             showChat();
-            return;
-        }
-
-        if (menuState == 2) {
-            showMenu();
-        } else if (menuState == 1) {
-            showChat();
-        } else if (setupPage == 1) {
-            showMenu();
-        } else if (setupPage == 2) {
+        } else if (setupPage == 1 || setupPage == 2) {
             showVerification();
         } else if (setupPage == 0) {
-            // Stay on verification; never bypass it with Back.
+            // Verification cannot be bypassed.
         } else {
             super.onBackPressed();
         }
