@@ -85,6 +85,9 @@ public final class GeminiLiveViewModel {
         new Handler(Looper.getMainLooper());
 
     private volatile Context applicationContext;
+    private volatile String lastSessionApiKey = "";
+    private volatile String lastErrorMessage = "";
+    private final AtomicBoolean reconnecting = new AtomicBoolean(false);
 
     private volatile SharedPreferences preferences;
     private volatile String apiKey = "";
@@ -409,11 +412,14 @@ public final class GeminiLiveViewModel {
         }
 
         if (apiKey == null || apiKey.trim().isEmpty()) {
+            lastErrorMessage = "Gemini API key is missing.";
             transitionTo(SessionState.ERROR);
             dispatch(l -> l.onError("Gemini API key is missing."));
             return false;
         }
 
+        lastSessionApiKey = cleanSecret(apiKey);
+        lastErrorMessage = "";
         active.set(true);
         muted = false;
         transitionTo(SessionState.CONNECTING);
@@ -653,6 +659,41 @@ public final class GeminiLiveViewModel {
         return active.get();
     }
 
+    public String getLastErrorMessage() {
+        return lastErrorMessage;
+    }
+
+    public boolean isReconnecting() {
+        return reconnecting.get();
+    }
+
+    public synchronized boolean reconnect() {
+        if (active.get() || reconnecting.get()) {
+            return false;
+        }
+
+        if (lastSessionApiKey == null || lastSessionApiKey.trim().isEmpty()) {
+            lastErrorMessage = "Cannot reconnect: Gemini API key is unavailable.";
+            dispatch(l -> l.onError(lastErrorMessage));
+            return false;
+        }
+
+        reconnecting.set(true);
+        status("Reconnecting to Gemini...");
+
+        boolean started;
+        try {
+            started = start(lastSessionApiKey);
+        } finally {
+            reconnecting.set(false);
+        }
+
+        if (!started && lastErrorMessage.isEmpty()) {
+            lastErrorMessage = "Gemini reconnection could not be started.";
+        }
+        return started;
+    }
+
     public synchronized void stop() {
         active.set(false);
         muted = false;
@@ -666,6 +707,7 @@ public final class GeminiLiveViewModel {
             return;
         }
 
+        lastErrorMessage = message == null ? "Unknown session error." : message;
         Log.e(TAG, message);
 
         releaseResources();
