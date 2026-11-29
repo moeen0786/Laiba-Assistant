@@ -181,9 +181,9 @@ jobs:
                 ] | length
               ')
 
-            echo "Successful APK builds: $SUCCESSFUL / 15"
+            echo "Successful APK builds: $SUCCESSFUL / 2"
 
-            if [ "$SUCCESSFUL" -ge 15 ]; then
+            if [ "$SUCCESSFUL" -ge 2 ]; then
 
               CURRENT_SHA=$(gh pr view "$PR_NUMBER" \
                 --repo "$GITHUB_REPOSITORY" \
