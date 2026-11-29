@@ -106,7 +106,6 @@ public final class GeminiLiveViewModel {
     private volatile SharedPreferences preferences;
     private volatile String apiKey = "";
     private volatile String systemPrompt = "";
-    private volatile String responseLanguage = "Urdu";
     private volatile String modelId = "models/gemini-3.8-live";
     private volatile String voiceName = "Puck";
     private volatile AiProvider provider = AiProvider.GEMINI;
@@ -184,12 +183,6 @@ public final class GeminiLiveViewModel {
 
         apiKey = prefs.getString("api_key", "");
         systemPrompt = prefs.getString("system_prompt", "");
-        responseLanguage = prefs.getString("response_language", "Urdu");
-        if (!"Urdu".equals(responseLanguage)
-                && !"Roman Urdu".equals(responseLanguage)
-                && !"English".equals(responseLanguage)) {
-            responseLanguage = "Urdu";
-        }
         String savedModel = prefs.getString("model_id", modelId);
         modelId = (savedModel.contains("2.0") || savedModel.contains("flash-exp"))
             ? "models/gemini-3.8-live" : savedModel;
@@ -234,41 +227,27 @@ public final class GeminiLiveViewModel {
         saveStringPreference("system_prompt", systemPrompt);
     }
 
-    public void setResponseLanguage(String value) {
-        if ("Roman Urdu".equals(value) || "English".equals(value)) {
-            responseLanguage = value;
-        } else {
-            responseLanguage = "Urdu";
-        }
-        saveStringPreference("response_language", responseLanguage);
-    }
-
     private String buildGeminiSystemPrompt() {
         String base = systemPrompt == null || systemPrompt.trim().isEmpty()
             ? "You are Laiba, a helpful and friendly AI voice assistant."
             : systemPrompt.trim();
 
-        String languageRule;
+        String languageRules =
+            "LANGUAGE BEHAVIOR — ALL THREE LANGUAGES ARE ENABLED BY DEFAULT:\n"
+            + "1. Support Pakistani Urdu, Pakistani Roman Urdu, and English simultaneously.\n"
+            + "2. Automatically identify the language and writing style of the user's latest message. Reply in the same language and style.\n"
+            + "3. For Urdu, write Urdu using Urdu script and speak natural Pakistani Urdu.\n"
+            + "4. For Roman Urdu, write Urdu using Latin/Roman letters and speak natural Pakistani Urdu.\n"
+            + "5. For English, reply and speak in natural English.\n"
+            + "6. If the user speaks Urdu, normally use Urdu script. If the user uses Roman Urdu in text or explicitly requests Roman Urdu, use Roman Urdu.\n"
+            + "7. Understand spoken language-switch commands such as 'Urdu mein baat karo', 'Roman Urdu mein baat karo', and 'Switch to English'. Apply the requested language immediately without requiring an app restart or UI selection.\n"
+            + "8. A language-switch command remains the preference until the user requests another language or clearly changes their language preference.\n"
+            + "9. If the user naturally changes language, follow the language of their latest message unless an explicit language preference is active.\n"
+            + "10. If the user mixes languages, respond in the dominant language while naturally understanding the other language.\n"
+            + "11. Never ask the user to select a language in the interface. Do not mention language detection unless asked.\n"
+            + "12. Keep voice responses natural, clear, friendly, and conversational.";
 
-        if ("Roman Urdu".equals(responseLanguage)) {
-            languageRule =
-                "Respond and speak in natural Pakistani Roman Urdu, "
-                + "using Latin letters only. Do not use Urdu script. "
-                + "Understand Urdu-script and English input too.";
-        } else if ("English".equals(responseLanguage)) {
-            languageRule =
-                "Respond and speak in natural, clear English. "
-                + "Understand Urdu-script and Roman Urdu input too.";
-        } else {
-            languageRule =
-                "Respond and speak in natural Pakistani Urdu using "
-                + "Urdu script. Avoid Roman Urdu and unnecessary English. "
-                + "Understand Roman Urdu and English input too.";
-        }
-
-        return base + "\n\nIMPORTANT RESPONSE LANGUAGE RULE:\n"
-            + languageRule
-            + "\nKeep spoken responses natural and conversational.";
+        return base + "\n\n" + languageRules;
     }
 
 
