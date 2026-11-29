@@ -16,6 +16,16 @@ import java.util.function.Consumer;
  */
 public final class GeminiLiveViewModel {
 
+    public enum SessionState {
+        IDLE,
+        CONNECTING,
+        CONNECTED,
+        LISTENING,
+        THINKING,
+        SPEAKING,
+        ERROR
+    }
+
     private static final String TAG = "LaibaLiveViewModel";
 
     public interface Listener {
@@ -34,6 +44,7 @@ public final class GeminiLiveViewModel {
     private final AtomicBoolean active =
         new AtomicBoolean(false);
 
+    private volatile SessionState sessionState = SessionState.IDLE;
     private volatile boolean muted = false;
 
     private volatile GeminiAudioEngine audioEngine;
@@ -57,6 +68,76 @@ public final class GeminiLiveViewModel {
         dispatch(l -> l.onStatusChanged(value));
     }
 
+    public SessionState getSessionState() {
+        return sessionState;
+    }
+
+    private synchronized void transitionTo(SessionState next) {
+        if (next == null || sessionState == next) return;
+
+        SessionState current = sessionState;
+        boolean allowed;
+
+        switch (current) {
+            case IDLE:
+                allowed = next == SessionState.CONNECTING
+                    || next == SessionState.ERROR;
+                break;
+
+            case CONNECTING:
+                allowed = next == SessionState.CONNECTED
+                    || next == SessionState.LISTENING
+                    || next == SessionState.IDLE
+                    || next == SessionState.ERROR;
+                break;
+
+            case CONNECTED:
+                allowed = next == SessionState.LISTENING
+                    || next == SessionState.IDLE
+                    || next == SessionState.ERROR;
+                break;
+
+            case LISTENING:
+                allowed = next == SessionState.THINKING
+                    || next == SessionState.SPEAKING
+                    || next == SessionState.IDLE
+                    || next == SessionState.ERROR;
+                break;
+
+            case THINKING:
+                allowed = next == SessionState.LISTENING
+                    || next == SessionState.SPEAKING
+                    || next == SessionState.IDLE
+                    || next == SessionState.ERROR;
+                break;
+
+            case SPEAKING:
+                allowed = next == SessionState.LISTENING
+                    || next == SessionState.THINKING
+                    || next == SessionState.IDLE
+                    || next == SessionState.ERROR;
+                break;
+
+            case ERROR:
+                allowed = next == SessionState.IDLE
+                    || next == SessionState.CONNECTING;
+                break;
+
+            default:
+                allowed = false;
+                break;
+        }
+
+        if (!allowed) {
+            Log.w(TAG, "Rejected session transition: "
+                + current + " -> " + next);
+            return;
+        }
+
+        sessionState = next;
+        Log.d(TAG, "Session state: " + current + " -> " + next);
+    }
+
     public synchronized boolean start(String apiKey) {
 
         if (active.get()) {
@@ -64,12 +145,14 @@ public final class GeminiLiveViewModel {
         }
 
         if (apiKey == null || apiKey.trim().isEmpty()) {
+            transitionTo(SessionState.ERROR);
             dispatch(l -> l.onError("Gemini API key is missing."));
             return false;
         }
 
         active.set(true);
         muted = false;
+        transitionTo(SessionState.CONNECTING);
 
         try {
             GeminiAudioEngine engine =
@@ -99,6 +182,7 @@ public final class GeminiLiveViewModel {
                         client.isSetupComplete()) {
 
                         if (client.sendTurnComplete()) {
+                            transitionTo(SessionState.THINKING);
                             status("Laiba is thinking...");
                         }
                     }
@@ -107,6 +191,7 @@ public final class GeminiLiveViewModel {
                 @Override
                 public void onUserSpeechStarted() {
                     if (active.get()) {
+                        transitionTo(SessionState.LISTENING);
                         status("Listening to you...");
                     }
                 }
@@ -120,6 +205,7 @@ public final class GeminiLiveViewModel {
                         client.isSetupComplete()) {
 
                         client.sendInterrupt();
+                        transitionTo(SessionState.LISTENING);
                         status("Listening...");
                     }
                 }
@@ -127,6 +213,7 @@ public final class GeminiLiveViewModel {
                 @Override
                 public void onPlaybackFinished() {
                     if (active.get()) {
+                        transitionTo(SessionState.LISTENING);
                         status("Listening...");
                     }
                 }
@@ -156,6 +243,7 @@ public final class GeminiLiveViewModel {
                 @Override
                 public void onConnected() {
                     if (active.get()) {
+                        transitionTo(SessionState.CONNECTED);
                         status("Connected — setting up...");
                     }
                 }
@@ -172,6 +260,7 @@ public final class GeminiLiveViewModel {
                         return;
                     }
 
+                    transitionTo(SessionState.LISTENING);
                     status("Listening...");
                 }
 
@@ -182,6 +271,7 @@ public final class GeminiLiveViewModel {
                     }
 
                     releaseResources();
+                    transitionTo(SessionState.IDLE);
 
                     dispatch(l ->
                         l.onDisconnected(reason));
@@ -200,6 +290,7 @@ public final class GeminiLiveViewModel {
 
                     if (current != null) {
                         current.enqueuePcm(pcm);
+                        transitionTo(SessionState.SPEAKING);
                         status("Laiba is speaking...");
                     }
                 }
@@ -241,6 +332,7 @@ public final class GeminiLiveViewModel {
                         current.interruptPlayback();
                     }
 
+                    transitionTo(SessionState.LISTENING);
                     status("Listening...");
                 }
             });
@@ -289,6 +381,7 @@ public final class GeminiLiveViewModel {
         active.set(false);
         muted = false;
         releaseResources();
+        transitionTo(SessionState.IDLE);
     }
 
     private void failSession(String message) {
@@ -299,6 +392,7 @@ public final class GeminiLiveViewModel {
         Log.e(TAG, message);
 
         releaseResources();
+        transitionTo(SessionState.ERROR);
 
         dispatch(l -> l.onError(message));
     }
