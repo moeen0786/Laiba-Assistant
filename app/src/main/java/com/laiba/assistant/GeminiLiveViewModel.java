@@ -941,6 +941,65 @@ public final class GeminiLiveViewModel {
         transitionTo(SessionState.IDLE);
     }
 
+    public synchronized void manualInterrupt() {
+        if (sessionState != SessionState.SPEAKING) {
+            return;
+        }
+
+        if (provider == AiProvider.GEMINI) {
+            GeminiAudioEngine current = audioEngine;
+            if (current != null) {
+                current.interruptPlayback();
+            }
+
+            GeminiLiveWebSocketClient client = wsClient;
+            if (client != null && client.isSetupComplete()) {
+                client.sendInterrupt();
+            }
+        } else {
+            TextToSpeech tts = groqTts;
+            if (tts != null) {
+                try {
+                    tts.stop();
+                } catch (Exception e) {
+                    Log.w(TAG, "Could not stop Groq speech", e);
+                }
+            }
+        }
+
+        commitPendingAssistantTranscript();
+        transitionTo(SessionState.LISTENING);
+        status("Listening...");
+    }
+
+    public synchronized void triggerManualSend() {
+        if (sessionState != SessionState.LISTENING) {
+            return;
+        }
+
+        if (provider == AiProvider.GEMINI) {
+            GeminiLiveWebSocketClient client = wsClient;
+
+            if (client == null || !client.isSetupComplete()) {
+                return;
+            }
+
+            if (client.sendTurnComplete()) {
+                transitionTo(SessionState.THINKING);
+                status("Laiba is thinking...");
+            }
+        } else {
+            processGroqTurn();
+        }
+    }
+
+    public synchronized void clearError() {
+        lastErrorMessage = "";
+        if (sessionState == SessionState.ERROR) {
+            transitionTo(SessionState.IDLE);
+        }
+    }
+
     private void failSession(String message) {
         if (!active.compareAndSet(true, false)) {
             return;
