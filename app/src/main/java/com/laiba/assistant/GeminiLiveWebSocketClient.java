@@ -477,6 +477,10 @@ public final class GeminiLiveWebSocketClient implements Closeable {
     }
 
     private void handleMessage(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return;
+        }
+
         try {
             JSONObject root = new JSONObject(raw);
 
