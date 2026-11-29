@@ -672,7 +672,7 @@ public class MainActivity extends Activity {
                     return;
                 }
 
-                runOnUiThread(this::showChat);
+                runOnUiThread(this::showCallScreen);
 
             } catch (Exception error) {
                 runOnUiThread(this::showVerification);
@@ -790,7 +790,7 @@ public class MainActivity extends Activity {
 
                     runOnUiThread(() -> {
                         keyInput.setText("");
-                        showChat();
+                        showCallScreen();
                     });
 
                 } catch (Exception e) {
@@ -855,10 +855,10 @@ public class MainActivity extends Activity {
         controls.addView(controlGap,
             new LinearLayout.LayoutParams(dp(38), 1));
 
-        TextView close = text("×", 38, Color.WHITE, false);
+        TextView close = text("GO", 20, Color.WHITE, true);
         close.setGravity(Gravity.CENTER);
-        close.setBackground(shape(0xffe53945, dp(36), 0, 0));
-        close.setContentDescription("Close call screen");
+        close.setBackground(shape(0xff159447, dp(36), 0, 0));
+        close.setContentDescription("Start call");
         controls.addView(close,
             new LinearLayout.LayoutParams(dp(68), dp(68)));
 
@@ -877,7 +877,25 @@ public class MainActivity extends Activity {
                 muted ? 0xffaab8df : 0xff52658e));
         });
 
-        close.setOnClickListener(v -> showChat());
+        close.setOnClickListener(v -> {
+            boolean callActive = "GO".contentEquals(close.getText());
+
+            if (callActive) {
+                close.setText("×");
+                close.setTextSize(38);
+                close.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
+                close.setBackground(shape(0xffe53945, dp(36), 0, 0));
+                close.setContentDescription("Cancel call");
+                callStatusText.setText("Call Started");
+            } else {
+                close.setText("GO");
+                close.setTextSize(20);
+                close.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                close.setBackground(shape(0xff159447, dp(36), 0, 0));
+                close.setContentDescription("Start call");
+                callStatusText.setText("Call Mode");
+            }
+        });
 
     }
 
@@ -1179,7 +1197,7 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (setupPage == 3) {
-            showChat();
+            // Keep the user on the Call Interface.
         } else if (setupPage == 1 || setupPage == 2) {
             showVerification();
         } else if (setupPage == 0) {
