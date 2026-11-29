@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
     private LinearLayout page;
     private int setupPage = 0;
     private TextView callStatusText;
+    private android.window.OnBackInvokedCallback backCallback;
 
 
 
@@ -54,11 +55,25 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            backCallback = () -> handleBackNavigation();
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                backCallback
+            );
+        }
+
         showSplash();
     }
 
 
     @Override protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            getOnBackInvokedDispatcher()
+                .unregisterOnBackInvokedCallback(backCallback);
+            backCallback = null;
+        }
         super.onDestroy();
     }
 
@@ -789,6 +804,20 @@ public class MainActivity extends Activity {
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
 
+        TextView exitArrow = createBackButton();
+        exitArrow.setText("←");
+        exitArrow.setTextSize(21);
+        exitArrow.setContentDescription("Exit Laiba");
+
+        FrameLayout.LayoutParams arrowParams =
+            new FrameLayout.LayoutParams(dp(42), dp(42),
+                Gravity.TOP | Gravity.START);
+        arrowParams.leftMargin = dp(14);
+        arrowParams.topMargin = dp(14);
+        root.addView(exitArrow, arrowParams);
+
+        exitArrow.setOnClickListener(v -> exitApplication());
+
         View topSpace = new View(this);
         page.addView(topSpace, new LinearLayout.LayoutParams(1, 0, 1));
 
@@ -967,15 +996,23 @@ public class MainActivity extends Activity {
 
 
 
-    @Override public void onBackPressed() {
+    private void exitApplication() {
+        finishAndRemoveTask();
+    }
+
+    private void handleBackNavigation() {
         if (setupPage == 3) {
-            // Keep the user on the Call Interface.
+            exitApplication();
         } else if (setupPage == 2) {
             showVerification();
         } else if (setupPage == 0) {
             // Verification cannot be bypassed.
         } else {
-            super.onBackPressed();
+            exitApplication();
         }
+    }
+
+    @Override public void onBackPressed() {
+        handleBackNavigation();
     }
 }
