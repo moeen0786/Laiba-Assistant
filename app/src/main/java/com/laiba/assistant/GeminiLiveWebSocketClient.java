@@ -487,6 +487,11 @@ public final class GeminiLiveWebSocketClient implements Closeable {
                 return;
             }
 
+            if (root.has("sessionResumptionUpdate")) {
+                Log.d(TAG, "Gemini session resumption handle updated");
+                return;
+            }
+
             if (root.has("error")) {
                 notifyError(root.optJSONObject("error") == null
                     ? root.optString("error")
