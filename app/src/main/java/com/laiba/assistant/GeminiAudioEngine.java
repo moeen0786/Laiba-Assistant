@@ -463,6 +463,7 @@ public final class GeminiAudioEngine {
     private void playbackLoop() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         long totalSamplesWritten = 0;
+        long playbackStartHead = 0;
         long queueDryStart = 0;
 
         while (playbackActive.get()) {
@@ -475,6 +476,9 @@ public final class GeminiAudioEngine {
 
                     // Start timing on the first actual AudioTrack write.
                     if (playbackStartTime <= playbackEndTime) {
+                        playbackStartHead = output.getPlaybackHeadPosition()
+                            & 0xffffffffL;
+                        totalSamplesWritten = 0;
                         playbackStartTime = System.currentTimeMillis();
                     }
                     int offset = 0;
@@ -518,10 +522,13 @@ public final class GeminiAudioEngine {
                     }
 
                     AudioTrack output = player;
-                    long head = output == null ? totalSamplesWritten
+                    long head = output == null
+                        ? ((playbackStartHead + totalSamplesWritten) & 0xffffffffL)
                         : (output.getPlaybackHeadPosition() & 0xffffffffL);
+                    long playedSamples = (head - playbackStartHead)
+                        & 0xffffffffL;
 
-                    if (head >= totalSamplesWritten ||
+                    if (playedSamples >= totalSamplesWritten ||
                             System.currentTimeMillis() - queueDryStart > 1800) {
                         streamEnded.set(false);
                         playbackEndTime = System.currentTimeMillis();
