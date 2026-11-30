@@ -880,9 +880,12 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onOutputTranscript(String text) {
-                    if (callRunning && callStatusText != null) {
-                        callStatusText.setText("Laiba: " + text);
+                    if (!callRunning || callStatusText == null
+                            || text == null || text.trim().isEmpty()) {
+                        return;
                     }
+
+                    callStatusText.setText("Laiba: " + text);
                 }
 
                 @Override
