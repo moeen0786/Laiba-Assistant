@@ -838,80 +838,104 @@ public class MainActivity extends Activity {
         callRunning = true;
         micMuted = false;
 
-        if (callStatusText != null) {
-            callStatusText.setText("Connecting to Gemini...");
-        }
-
-        if (callGoButton != null) {
-            callGoButton.setText("×");
-            callGoButton.setTextSize(38);
-            callGoButton.setBackground(
-                shape(0xffe53945, dp(36), 0, 0));
-            callGoButton.setContentDescription("End call");
-        }
-
-        if (callMuteButton != null) {
-            callMuteButton.setText("🎙");
-            callMuteButton.setBackground(shape(
-                0xff26334f, dp(34), dp(1), 0xff52658e));
-        }
-
-        geminiViewModel =
-            new GeminiLiveViewModel(this,
-                new GeminiLiveViewModel.Listener() {
-
-            @Override
-            public void onStatusChanged(String status) {
-                if (callRunning && callStatusText != null) {
-                    callStatusText.setText(status);
-                }
+        try {
+            if (callStatusText != null) {
+                callStatusText.setText("Connecting to Gemini...");
             }
 
-            @Override
-            public void onInputTranscript(String text) {
-                if (callRunning && callStatusText != null) {
-                    callStatusText.setText("You: " + text);
-                }
+            if (callGoButton != null) {
+                callGoButton.setText("×");
+                callGoButton.setTextSize(38);
+                callGoButton.setBackground(
+                    shape(0xffe53945, dp(36), 0, 0));
+                callGoButton.setContentDescription("End call");
             }
 
-            @Override
-            public void onOutputTranscript(String text) {
-                if (callRunning && callStatusText != null) {
-                    callStatusText.setText("Laiba: " + text);
-                }
+            if (callMuteButton != null) {
+                callMuteButton.setText("🎙");
+                callMuteButton.setBackground(shape(
+                    0xff26334f, dp(34), dp(1), 0xff52658e));
             }
 
-            @Override
-            public void onDisconnected(String reason) {
-                if (!callRunning) return;
+            GeminiLiveViewModel session =
+                new GeminiLiveViewModel(this,
+                    new GeminiLiveViewModel.Listener() {
+
+                @Override
+                public void onStatusChanged(String status) {
+                    if (callRunning && callStatusText != null) {
+                        callStatusText.setText(status);
+                    }
+                }
+
+                @Override
+                public void onInputTranscript(String text) {
+                    if (callRunning && callStatusText != null) {
+                        callStatusText.setText("You: " + text);
+                    }
+                }
+
+                @Override
+                public void onOutputTranscript(String text) {
+                    if (callRunning && callStatusText != null) {
+                        callStatusText.setText("Laiba: " + text);
+                    }
+                }
+
+                @Override
+                public void onDisconnected(String reason) {
+                    if (!callRunning) return;
+
+                    stopGeminiCall();
+
+                    if (callStatusText != null) {
+                        callStatusText.setText("Disconnected");
+                    }
+                }
+
+                @Override
+                public void onError(String message) {
+                    if (!callRunning) return;
+
+                    stopGeminiCall();
+
+                    if (callStatusText != null) {
+                        callStatusText.setText(message);
+                    }
+                }
+            });
+
+            geminiViewModel = session;
+
+            session.initializeContext(this);
+            session.saveProvider(
+                GeminiLiveViewModel.AiProvider.GEMINI);
+
+            if (!session.start(apiKey)) {
+                String error = session.getLastErrorMessage();
 
                 stopGeminiCall();
 
                 if (callStatusText != null) {
-                    callStatusText.setText("Disconnected");
+                    callStatusText.setText(
+                        error == null || error.trim().isEmpty()
+                            ? "Could not start Gemini session"
+                            : error
+                    );
                 }
             }
 
-            @Override
-            public void onError(String message) {
-                if (!callRunning) return;
+        } catch (Exception e) {
+            String error = e.getMessage();
 
-                stopGeminiCall();
-
-                if (callStatusText != null) {
-                    callStatusText.setText(message);
-                }
-            }
-        });
-
-        geminiViewModel.initializeContext(this);
-        geminiViewModel.saveProvider(
-            GeminiLiveViewModel.AiProvider.GEMINI);
-        if (!geminiViewModel.start(apiKey)) {
             stopGeminiCall();
+
             if (callStatusText != null) {
                 callStatusText.setText(
-                    "Could not start Gemini session");
+                    error == null || error.trim().isEmpty()
+                        ? "Gemini session initialization failed"
+                        : "Gemini session failed: " + error
+                );
             }
         }
     }
