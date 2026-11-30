@@ -313,7 +313,9 @@ public final class GeminiLiveWebSocketClient implements Closeable {
             setup.put("outputAudioTranscription", new JSONObject());
 
             setupMessage.put("setup", setup);
-            sendJson(setupMessage);
+            if (!sendJson(setupMessage)) {
+                notifyError("Could not send Gemini setup message.");
+            }
         } catch (Exception e) {
             notifyError("Could not prepare Gemini setup: " + e.getMessage());
         }

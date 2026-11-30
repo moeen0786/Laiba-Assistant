@@ -104,9 +104,12 @@ public final class GeminiAudioEngine {
             if (audioManager != null) {
                 previousMode = audioManager.getMode();
                 previousSpeaker = audioManager.isSpeakerphoneOn();
+
+                // Mark the audio route as changed before applying it,
+                // so releaseAudio() can restore it if setup partially fails.
+                audioModeChanged = true;
                 audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
                 audioManager.setSpeakerphoneOn(true);
-                audioModeChanged = true;
             }
 
             int inputBuffer = Math.max(minIn * 2, 4096);

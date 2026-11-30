@@ -908,7 +908,8 @@ public class MainActivity extends Activity {
         geminiViewModel.saveProvider(
             GeminiLiveViewModel.AiProvider.GEMINI);
         if (!geminiViewModel.start(apiKey)) {
-            if (callRunning && callStatusText != null) {
+            stopGeminiCall();
+            if (callStatusText != null) {
                 callStatusText.setText(
                     "Could not start Gemini session");
             }
