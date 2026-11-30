@@ -4,11 +4,6 @@ import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 
-/**
- * Continuous microphone capture via AudioRecord (PCM 16 kHz / 16-bit / mono).
- * Each frame is passed through the Echo Guard pipeline and then gated by the
- * voice activity detector so only speech is transmitted. Supports mute.
- */
 public final class AudioInputManager {
 
     public interface Listener {
@@ -19,8 +14,8 @@ public final class AudioInputManager {
     private final Listener listener;
     private final EchoGuard echoGuard;
 
-    private AudioRecord record;
-    private Thread thread;
+    private volatile AudioRecord record;
+    private volatile Thread thread;
     private volatile boolean running;
     private volatile boolean muted;
 
@@ -30,94 +25,188 @@ public final class AudioInputManager {
     }
 
     public int getAudioSessionId() {
-        return record != null ? record.getAudioSessionId() : 0;
+        AudioRecord current = record;
+        try {
+            return current != null ? current.getAudioSessionId() : 0;
+        } catch (Exception ignored) {
+            return 0;
+        }
     }
 
-    public boolean start() {
-        int minBuf = AudioRecord.getMinBufferSize(
+    public synchronized boolean start() {
+        if (running || record != null || thread != null) return false;
+
+        int minBuffer = AudioRecord.getMinBufferSize(
                 AudioConfig.INPUT_SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioConfig.ENCODING);
-        if (minBuf <= 0) {
-            minBuf = AudioConfig.INPUT_SAMPLE_RATE * 2;
+
+        if (minBuffer <= 0) {
+            notifyError("Unsupported microphone audio format");
+            return false;
         }
-        int bufSize = Math.max(minBuf,
-                AudioConfig.INPUT_SAMPLE_RATE * AudioConfig.INPUT_BUFFER_MS / 1000 * 2);
+
+        int bufferSize = Math.max(
+                minBuffer,
+                AudioConfig.INPUT_SAMPLE_RATE
+                        * AudioConfig.INPUT_BUFFER_MS / 1000 * 2);
+
+        AudioRecord created = null;
 
         try {
-            record = new AudioRecord(
+            created = new AudioRecord(
                     MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                     AudioConfig.INPUT_SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioConfig.ENCODING,
-                    bufSize);
+                    bufferSize);
+
+            if (created.getState() != AudioRecord.STATE_INITIALIZED) {
+                created.release();
+                notifyError("Microphone unavailable");
+                return false;
+            }
+
+            // Start synchronously: report failure before claiming success.
+            created.startRecording();
+
+            if (created.getRecordingState()
+                    != AudioRecord.RECORDSTATE_RECORDING) {
+                try { created.stop(); } catch (Exception ignored) {}
+                created.release();
+                notifyError("Microphone failed to start");
+                return false;
+            }
+
+            record = created;
+            running = true;
+
+            final AudioRecord ownedRecord = created;
+            thread = new Thread(
+                    () -> captureLoop(ownedRecord),
+                    "Laiba-Mic");
+
+            thread.setDaemon(true);
+            thread.start();
+            return true;
+
         } catch (Exception e) {
-            if (listener != null) listener.onInputError("AudioRecord init failed");
-            return false;
-        }
+            if (created != null) {
+                try { created.release(); } catch (Exception ignored) {}
+            }
 
-        if (record.getState() != AudioRecord.STATE_INITIALIZED) {
-            record.release();
             record = null;
-            if (listener != null) listener.onInputError("Microphone unavailable");
+            running = false;
+            thread = null;
+
+            notifyError("Microphone start failed: " + errorMessage(e));
             return false;
         }
-
-        running = true;
-        thread = new Thread(this::loop, "Laiba-Mic");
-        thread.setDaemon(true);
-        thread.start();
-        return true;
     }
 
-    private void loop() {
-        short[] buf = new short[AudioConfig.INPUT_FRAME_SAMPLES];
-        try {
-            record.startRecording();
-        } catch (Exception e) {
-            if (listener != null) listener.onInputError("Recording start failed");
-            return;
-        }
+    private void captureLoop(AudioRecord ownedRecord) {
+        short[] buffer = new short[AudioConfig.INPUT_FRAME_SAMPLES];
+        int readErrors = 0;
 
-        while (running) {
-            int read = record.read(buf, 0, buf.length);
-            if (read > 0 && !muted) {
-                short[] processed = echoGuard.processMicFrame(buf, read);
-                if (echoGuard.isSpeech(processed, read)) {
-                    listener.onMicFrame(processed, read);
+        try {
+            while (running && record == ownedRecord) {
+                int count = ownedRecord.read(buffer, 0, buffer.length);
+
+                if (count > 0) {
+                    readErrors = 0;
+
+                    if (!muted && running && record == ownedRecord) {
+                        short[] processed =
+                                echoGuard.processMicFrame(buffer, count);
+
+                        if (echoGuard.isSpeech(processed, count)
+                                && running) {
+                            listener.onMicFrame(processed, count);
+                        }
+                    }
+
+                } else if (count == AudioRecord.ERROR_DEAD_OBJECT
+                        || count == AudioRecord.ERROR_INVALID_OPERATION
+                        || count == AudioRecord.ERROR_BAD_VALUE) {
+
+                    if (running) {
+                        notifyError("Microphone recording stopped");
+                    }
+                    break;
+
+                } else if (++readErrors >= 10) {
+                    if (running) {
+                        notifyError("Microphone read repeatedly failed");
+                    }
+                    break;
                 }
             }
-        }
 
-        try {
-            record.stop();
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            if (running) {
+                notifyError("Microphone capture failed: " + errorMessage(e));
+            }
+        } finally {
+            running = false;
         }
     }
 
-    public void setMuted(boolean m) {
-        this.muted = m;
+    private void notifyError(String message) {
+        if (listener != null) {
+            try {
+                listener.onInputError(message);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private static String errorMessage(Exception e) {
+        return e.getMessage() != null
+                ? e.getMessage()
+                : e.getClass().getSimpleName();
+    }
+
+    public void setMuted(boolean value) {
+        muted = value;
     }
 
     public boolean isMuted() {
         return muted;
     }
 
-    public void stop() {
+    public synchronized void stop() {
         running = false;
-        if (thread != null) {
+
+        AudioRecord ownedRecord = record;
+        Thread worker = thread;
+
+        // Stop first to unblock a thread waiting inside AudioRecord.read().
+        if (ownedRecord != null) {
             try {
-                thread.join(800);
-            } catch (InterruptedException ignored) {
-            }
-            thread = null;
+                if (ownedRecord.getRecordingState()
+                        == AudioRecord.RECORDSTATE_RECORDING) {
+                    ownedRecord.stop();
+                }
+            } catch (Exception ignored) {}
         }
-        if (record != null) {
+
+        if (worker != null && worker != Thread.currentThread()) {
             try {
-                record.release();
-            } catch (Exception ignored) {
+                worker.join(2500);
+
+                if (worker.isAlive()) {
+                    worker.interrupt();
+                    worker.join(500);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
-            record = null;
         }
+
+        if (ownedRecord != null) {
+            try { ownedRecord.release(); } catch (Exception ignored) {}
+        }
+
+        if (record == ownedRecord) record = null;
+        if (thread == worker) thread = null;
     }
 }

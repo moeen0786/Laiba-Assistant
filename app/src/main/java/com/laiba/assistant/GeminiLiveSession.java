@@ -16,16 +16,8 @@ import okhttp3.WebSocketListener;
 import okio.ByteString;
 
 /**
- * Gemini Live Speech-to-Speech session (System 1).
- *
- * Uses the official Gemini Live WebSocket endpoint
- * (BidiGenerateContent). The client streams 16 kHz PCM audio up and receives
- * 24 kHz PCM audio down, with full-duplex support, server-side interruption
- * events and client-initiated interruption.
- *
- * The requested model id "gemini-3.8-live" does not exist in the Gemini
- * Developer API; this session uses the closest officially supported stable
- * model (see {@link GeminiModels#LIVE_MODEL}).
+ * One independently-owned Gemini Live WebSocket session.
+ * Stale and intentionally closed socket callbacks are ignored.
  */
 public final class GeminiLiveSession {
 
@@ -46,13 +38,15 @@ public final class GeminiLiveSession {
     private final Listener listener;
     private final OkHttpClient client;
 
-    private WebSocket socket;
+    private volatile WebSocket socket;
     private volatile boolean open;
+    private volatile boolean closed;
 
     public GeminiLiveSession(String apiKey, String model, Listener listener) {
         this.apiKey = apiKey;
         this.model = model;
         this.listener = listener;
+
         this.client = new OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -60,61 +54,101 @@ public final class GeminiLiveSession {
                 .build();
     }
 
-    public void connect() {
+    public synchronized void connect() {
+        if (closed || socket != null) return;
+
         Request request = new Request.Builder()
                 .url(WS_BASE + apiKey)
                 .header("x-goog-api-key", apiKey)
                 .build();
 
-        socket = client.newWebSocket(request, new WebSocketListener() {
+        WebSocket created = client.newWebSocket(request, new WebSocketListener() {
+
+            private boolean isCurrent(WebSocket ws) {
+                return !closed && socket == ws;
+            }
+
             @Override
             public void onOpen(WebSocket ws, Response response) {
+                if (!isCurrent(ws)) {
+                    ws.cancel();
+                    return;
+                }
+
                 open = true;
                 sendSetup();
-                listener.onLiveConnected();
+
+                if (isCurrent(ws)) {
+                    listener.onLiveConnected();
+                }
             }
 
             @Override
             public void onMessage(WebSocket ws, String text) {
-                handleMessage(text);
+                if (isCurrent(ws)) {
+                    handleMessage(text);
+                }
             }
 
             @Override
             public void onMessage(WebSocket ws, ByteString bytes) {
-                // Gemini sends text frames; binary frames are ignored.
+                // Gemini Live JSON messages are handled as text frames.
             }
 
             @Override
             public void onClosing(WebSocket ws, int code, String reason) {
-                ws.close(code, reason);
+                if (isCurrent(ws)) {
+                    ws.close(code, reason);
+                }
             }
 
             @Override
             public void onClosed(WebSocket ws, int code, String reason) {
+                if (!isCurrent(ws)) return;
+
                 open = false;
+                closed = true;
                 listener.onLiveClosed(code, reason);
+                shutdownClient();
             }
 
             @Override
-            public void onFailure(WebSocket ws, Throwable t, Response response) {
+            public void onFailure(
+                    WebSocket ws, Throwable error, Response response) {
+
+                if (!isCurrent(ws)) return;
+
                 open = false;
-                listener.onLiveError(t.getMessage() != null
-                        ? t.getMessage() : "WebSocket failure");
+                closed = true;
+
+                String message = error.getMessage() != null
+                        ? error.getMessage()
+                        : "WebSocket failure";
+
+                listener.onLiveError(message);
+                shutdownClient();
             }
         });
+
+        socket = created;
     }
 
     private void sendSetup() {
         try {
             JSONObject generationConfig = new JSONObject();
-            generationConfig.put("responseModalities",
+            generationConfig.put(
+                    "responseModalities",
                     new JSONArray().put("AUDIO"));
 
-            JSONObject speechConfig = new JSONObject();
             JSONObject voiceConfig = new JSONObject();
-            voiceConfig.put("prebuiltVoiceConfig",
-                    new JSONObject().put("voiceName", GeminiModels.TTS_VOICE));
+            voiceConfig.put(
+                    "prebuiltVoiceConfig",
+                    new JSONObject().put(
+                            "voiceName", GeminiModels.TTS_VOICE));
+
+            JSONObject speechConfig = new JSONObject();
             speechConfig.put("voiceConfig", voiceConfig);
+
             generationConfig.put("speechConfig", speechConfig);
             generationConfig.put("temperature", 0.7);
 
@@ -122,27 +156,32 @@ public final class GeminiLiveSession {
             setup.put("model", "models/" + model);
             setup.put("generationConfig", generationConfig);
 
-            JSONObject msg = new JSONObject();
-            msg.put("setup", setup);
-            send(msg.toString());
+            JSONObject message = new JSONObject();
+            message.put("setup", setup);
+
+            send(message.toString());
+
         } catch (Exception e) {
-            listener.onLiveError("Setup failed: " + e.getMessage());
+            notifyError("Setup failed: " + errorMessage(e));
         }
     }
 
-    /** Send a microphone frame as base64 PCM. */
     public void sendAudioFrame(short[] pcm) {
-        if (!open || pcm == null || pcm.length == 0) return;
+        if (!open || closed || pcm == null || pcm.length == 0) return;
+
         byte[] raw = new byte[pcm.length * 2];
+
         for (int i = 0; i < pcm.length; i++) {
             raw[i * 2] = (byte) (pcm[i] & 0xff);
             raw[i * 2 + 1] = (byte) ((pcm[i] >> 8) & 0xff);
         }
+
         sendAudioFrame(Base64.encodeToString(raw, Base64.NO_WRAP));
     }
 
     private void sendAudioFrame(String pcmBase64) {
-        if (!open) return;
+        if (!open || closed) return;
+
         try {
             JSONObject chunk = new JSONObject();
             chunk.put("mimeType", "audio/pcm");
@@ -151,89 +190,133 @@ public final class GeminiLiveSession {
             JSONObject realtimeInput = new JSONObject();
             realtimeInput.put("mediaChunks", new JSONArray().put(chunk));
 
-            JSONObject msg = new JSONObject();
-            msg.put("realtimeInput", realtimeInput);
-            send(msg.toString());
+            JSONObject message = new JSONObject();
+            message.put("realtimeInput", realtimeInput);
+
+            send(message.toString());
+
         } catch (Exception e) {
             Log.w("GeminiLive", "sendAudioFrame failed", e);
         }
     }
 
-    /** Ask the server to interrupt its current response (barge-in). */
     public void interrupt() {
-        if (!open) return;
+        if (!open || closed) return;
+
         try {
-            JSONObject msg = new JSONObject();
-            msg.put("clientInterruption", new JSONObject());
-            send(msg.toString());
-        } catch (Exception ignored) {
-        }
+            JSONObject message = new JSONObject();
+            message.put("clientInterruption", new JSONObject());
+            send(message.toString());
+        } catch (Exception ignored) {}
     }
 
     private void handleMessage(String text) {
+        if (closed) return;
+
         try {
             JSONObject root = new JSONObject(text);
             if (!root.has("serverContent")) return;
-            JSONObject sc = root.getJSONObject("serverContent");
 
-            if (sc.has("interrupted")) {
+            JSONObject serverContent = root.getJSONObject("serverContent");
+
+            if (serverContent.optBoolean("interrupted", false)) {
                 listener.onLiveInterrupted();
             }
-            if (sc.has("turnComplete")) {
+
+            if (serverContent.optBoolean("turnComplete", false)) {
                 listener.onLiveTurnComplete();
             }
-            if (sc.has("modelTurn")) {
-                JSONObject turn = sc.getJSONObject("modelTurn");
-                JSONArray parts = turn.optJSONArray("parts");
-                if (parts != null) {
-                    for (int i = 0; i < parts.length(); i++) {
-                        JSONObject part = parts.getJSONObject(i);
-                        if (part.has("inlineData")) {
-                            JSONObject data = part.getJSONObject("inlineData");
-                            String b64 = data.optString("data");
-                            if (b64 != null && !b64.isEmpty()) {
-                                byte[] raw = Base64.decode(b64, Base64.NO_WRAP);
-                                listener.onLiveAudio(toShorts(raw));
-                            }
-                        }
-                    }
+
+            JSONObject modelTurn = serverContent.optJSONObject("modelTurn");
+            JSONArray parts = modelTurn != null
+                    ? modelTurn.optJSONArray("parts")
+                    : null;
+
+            if (parts == null) return;
+
+            for (int i = 0; i < parts.length() && !closed; i++) {
+                JSONObject part = parts.optJSONObject(i);
+                JSONObject inlineData = part != null
+                        ? part.optJSONObject("inlineData")
+                        : null;
+
+                String encoded = inlineData != null
+                        ? inlineData.optString("data", "")
+                        : "";
+
+                if (!encoded.isEmpty() && !closed) {
+                    byte[] raw = Base64.decode(encoded, Base64.NO_WRAP);
+                    listener.onLiveAudio(toShorts(raw));
                 }
             }
+
         } catch (Exception e) {
             Log.w("GeminiLive", "Bad message", e);
         }
     }
 
     private static short[] toShorts(byte[] raw) {
-        short[] out = new short[raw.length / 2];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = (short) ((raw[i * 2] & 0xff) | (raw[i * 2 + 1] << 8));
+        short[] output = new short[raw.length / 2];
+
+        for (int i = 0; i < output.length; i++) {
+            output[i] = (short) (
+                    (raw[i * 2] & 0xff)
+                    | (raw[i * 2 + 1] << 8));
         }
-        return out;
+
+        return output;
     }
 
     private void send(String payload) {
-        if (socket != null && open) {
-            socket.send(payload);
+        WebSocket current = socket;
+
+        if (!closed && open && current != null) {
+            current.send(payload);
         }
+    }
+
+    private void notifyError(String message) {
+        if (!closed) {
+            listener.onLiveError(message);
+        }
+    }
+
+    private static String errorMessage(Exception e) {
+        return e.getMessage() != null
+                ? e.getMessage()
+                : e.getClass().getSimpleName();
     }
 
     public boolean isOpen() {
-        return open;
+        return open && !closed;
     }
 
-    public void close() {
-        open = false;
-        if (socket != null) {
-            try {
-                socket.close(1000, "client closing");
-            } catch (Exception ignored) {
-            }
-            socket = null;
-        }
+    private void shutdownClient() {
         try {
             client.dispatcher().executorService().shutdown();
-        } catch (Exception ignored) {
+        } catch (Exception ignored) {}
+
+        try {
+            client.connectionPool().evictAll();
+        } catch (Exception ignored) {}
+    }
+
+    public synchronized void close() {
+        if (closed) return;
+
+        // Mark closed before touching the socket so callbacks are ignored.
+        closed = true;
+        open = false;
+
+        WebSocket current = socket;
+        socket = null;
+
+        if (current != null) {
+            try {
+                current.cancel();
+            } catch (Exception ignored) {}
         }
+
+        shutdownClient();
     }
 }

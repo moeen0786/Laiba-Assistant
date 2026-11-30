@@ -7,15 +7,10 @@ import android.media.AudioTrack;
 
 import java.util.concurrent.LinkedBlockingQueue;
 
-/**
- * Continuous audio playback via AudioTrack (PCM 24 kHz / 16-bit / mono).
- * Supports buffered playback, immediate interruption (barge-in) and
- * speakerphone/earpiece routing.
- */
 public final class AudioOutputManager {
 
-    private AudioTrack track;
-    private Thread thread;
+    private volatile AudioTrack track;
+    private volatile Thread thread;
     private volatile boolean running;
     private volatile boolean playing;
 
@@ -28,19 +23,27 @@ public final class AudioOutputManager {
         this.audioManager = audioManager;
     }
 
-    public boolean start() {
-        int minBuf = AudioTrack.getMinBufferSize(
+    public synchronized boolean start() {
+        if (running || track != null || thread != null) return false;
+
+        int minBuffer = AudioTrack.getMinBufferSize(
                 AudioConfig.OUTPUT_SAMPLE_RATE,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioConfig.ENCODING);
-        if (minBuf <= 0) {
-            minBuf = AudioConfig.OUTPUT_SAMPLE_RATE * 2;
+
+        if (minBuffer <= 0) {
+            minBuffer = AudioConfig.OUTPUT_SAMPLE_RATE * 2;
         }
-        int bufSize = Math.max(minBuf,
-                AudioConfig.OUTPUT_SAMPLE_RATE * AudioConfig.OUTPUT_BUFFER_MS / 1000 * 2);
+
+        int bufferSize = Math.max(
+                minBuffer,
+                AudioConfig.OUTPUT_SAMPLE_RATE
+                        * AudioConfig.OUTPUT_BUFFER_MS / 1000 * 2);
+
+        AudioTrack created = null;
 
         try {
-            track = new AudioTrack.Builder()
+            created = new AudioTrack.Builder()
                     .setAudioAttributes(new AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -50,105 +53,155 @@ public final class AudioOutputManager {
                             .setEncoding(AudioConfig.ENCODING)
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build())
-                    .setBufferSizeInBytes(bufSize)
+                    .setBufferSizeInBytes(bufferSize)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build();
-        } catch (Exception e) {
-            return false;
-        }
 
-        if (track.getState() != AudioTrack.STATE_INITIALIZED) {
-            track.release();
-            track = null;
-            return false;
-        }
-
-        running = true;
-        thread = new Thread(this::loop, "Laiba-Speaker");
-        thread.start();
-        return true;
-    }
-
-    private void loop() {
-        try {
-            track.play();
-        } catch (Exception ignored) {
-        }
-
-        while (running) {
-            try {
-                short[] frame = queue.take();
-                playing = true;
-                track.write(frame, 0, frame.length);
-            } catch (InterruptedException e) {
-                break;
-            } catch (Exception e) {
-                // Ignore transient write errors; keep the loop alive.
+            if (created.getState() != AudioTrack.STATE_INITIALIZED) {
+                created.release();
+                return false;
             }
-        }
 
-        try {
-            track.stop();
-        } catch (Exception ignored) {
+            track = created;
+            running = true;
+
+            final AudioTrack ownedTrack = created;
+            thread = new Thread(
+                    () -> playbackLoop(ownedTrack),
+                    "Laiba-Speaker");
+
+            thread.setDaemon(true);
+            thread.start();
+            return true;
+
+        } catch (Exception e) {
+            if (created != null) {
+                try { created.release(); } catch (Exception ignored) {}
+            }
+
+            track = null;
+            running = false;
+            thread = null;
+            return false;
         }
     }
 
-    /** Enqueue one PCM chunk (24 kHz mono 16-bit) for playback. */
+    private void playbackLoop(AudioTrack ownedTrack) {
+        try {
+            ownedTrack.play();
+
+            while (running && track == ownedTrack) {
+                short[] frame = queue.take();
+
+                if (!running || track != ownedTrack) break;
+
+                playing = true;
+                int offset = 0;
+
+                while (running && track == ownedTrack
+                        && offset < frame.length) {
+
+                    int written = ownedTrack.write(
+                            frame, offset, frame.length - offset);
+
+                    if (written <= 0) break;
+                    offset += written;
+                }
+
+                playing = false;
+            }
+
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception ignored) {
+            // stop() owns the final AudioTrack release.
+        } finally {
+            playing = false;
+        }
+    }
+
+    /** Queue one PCM 24 kHz mono audio chunk. */
     public void play(short[] pcm) {
         if (!running || pcm == null || pcm.length == 0) return;
-        queue.offer(pcm);
+
+        if (!queue.offer(pcm)) {
+            queue.poll();
+            queue.offer(pcm);
+        }
     }
 
-    /** Barge-in: flush all pending playback immediately. */
+    /** Immediately discard queued playback during barge-in. */
     public void interrupt() {
         queue.clear();
-        if (track != null && playing) {
+
+        AudioTrack current = track;
+        if (current != null && playing) {
             try {
-                track.pause();
-                track.flush();
-                track.play();
-            } catch (Exception ignored) {
-            }
+                current.pause();
+                current.flush();
+
+                if (running) current.play();
+            } catch (Exception ignored) {}
         }
+
         playing = false;
     }
 
     public void setSpeakerphone(boolean on) {
         if (audioManager == null) return;
+
         try {
-            if (on) {
-                audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
-                audioManager.setSpeakerphoneOn(true);
-            } else {
-                audioManager.setSpeakerphoneOn(false);
-                audioManager.setMode(AudioManager.MODE_NORMAL);
-            }
-        } catch (Exception ignored) {
-        }
+            // Do not end communication mode when switching to earpiece.
+            // ConversationEngine restores the previous mode after the call.
+            audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            audioManager.setSpeakerphoneOn(on);
+        } catch (Exception ignored) {}
     }
 
     public boolean isPlaying() {
         return playing;
     }
 
-    public void stop() {
+    public synchronized void stop() {
         running = false;
         queue.clear();
-        if (thread != null) {
-            thread.interrupt();
+
+        AudioTrack ownedTrack = track;
+        Thread worker = thread;
+
+        // Stop the track first so a blocked write can return.
+        if (ownedTrack != null) {
             try {
-                thread.join(800);
-            } catch (InterruptedException ignored) {
-            }
-            thread = null;
+                ownedTrack.pause();
+                ownedTrack.flush();
+                ownedTrack.stop();
+            } catch (Exception ignored) {}
         }
-        if (track != null) {
-            try {
-                track.release();
-            } catch (Exception ignored) {
+
+        if (worker != null) {
+            worker.interrupt();
+
+            if (worker != Thread.currentThread()) {
+                try {
+                    worker.join(2500);
+
+                    if (worker.isAlive()) {
+                        worker.interrupt();
+                        worker.join(500);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
             }
-            track = null;
         }
+
+        if (ownedTrack != null) {
+            try { ownedTrack.release(); } catch (Exception ignored) {}
+        }
+
+        if (track == ownedTrack) track = null;
+        if (thread == worker) thread = null;
+
         playing = false;
     }
 }
