@@ -906,7 +906,11 @@ public class MainActivity extends Activity {
                     stopGeminiCall();
 
                     if (callStatusText != null) {
-                        callStatusText.setText(message);
+                        callStatusText.setText(
+                            message == null || message.trim().isEmpty()
+                                ? "An unexpected call error occurred."
+                                : message
+                        );
                     }
                 }
             });
