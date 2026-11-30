@@ -794,6 +794,14 @@ public class MainActivity extends Activity {
 
 
     private void showCallScreen() {
+        if (android.os.Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                new String[]{android.Manifest.permission.RECORD_AUDIO}, 701
+            );
+            return;
+        }
         setupPage = 3;
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
@@ -886,6 +894,31 @@ public class MainActivity extends Activity {
 
 
 
+
+
+    @Override
+    public void onRequestPermissionsResult(
+            int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+
+        if (requestCode == 701) {
+            if (grantResults.length > 0 &&
+                grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                showCallScreen();
+            } else {
+                new android.app.AlertDialog.Builder(this)
+                    .setTitle("Microphone permission required")
+                    .setMessage("Allow microphone access to enter Call Mode.")
+                    .setPositiveButton("Try again", (dialog, which) ->
+                        requestPermissions(
+                            new String[]{android.Manifest.permission.RECORD_AUDIO},
+                            701
+                        ))
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            }
+        }
+    }
 
     private class CallOrbView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
