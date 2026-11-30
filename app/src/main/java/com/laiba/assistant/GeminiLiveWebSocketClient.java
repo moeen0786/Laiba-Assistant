@@ -146,6 +146,13 @@ public final class GeminiLiveWebSocketClient implements Closeable {
                     if (l != null) l.onDisconnected("Session ended");
                     return;
                 }
+                if (code == 1000) {
+                    Listener l = listener;
+                    if (l != null) l.onDisconnected(
+                        reason == null || reason.trim().isEmpty()
+                            ? "Session completed" : reason);
+                    return;
+                }
                 if (indicatesModelRejected(code, reason) && retryWithFallback()) return;
                 notifyError(formatClosureError(code, reason));
             }
@@ -292,7 +299,7 @@ public final class GeminiLiveWebSocketClient implements Closeable {
         }
     }
 
-    pri    private void sendSetup() {
+    private void sendSetup() {
         try {
             JSONObject setup = new JSONObject();
             JSONObject setupMessage = new JSONObject();
@@ -346,7 +353,7 @@ public final class GeminiLiveWebSocketClient implements Closeable {
         notifyError(message);
     }
 
-lic boolean sendAudioChunk(short[] samples) {
+    public boolean sendAudioChunk(short[] samples) {
         if (samples == null || samples.length == 0 ||
             !connected.get() || !setupComplete.get()) return false;
 

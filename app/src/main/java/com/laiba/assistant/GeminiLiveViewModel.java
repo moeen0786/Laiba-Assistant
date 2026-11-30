@@ -514,6 +514,7 @@ public final class GeminiLiveViewModel {
 
                 @Override
                 public void onSetupComplete() {
+                    reconnecting.set(false);
                     if (!active.get()) return;
 
                     GeminiAudioEngine current = audioEngine;
@@ -530,6 +531,7 @@ public final class GeminiLiveViewModel {
 
                 @Override
                 public void onDisconnected(String reason) {
+                    reconnecting.set(false);
                     if (!active.compareAndSet(true, false)) {
                         return;
                     }
@@ -679,21 +681,19 @@ public final class GeminiLiveViewModel {
         reconnecting.set(true);
         status("Reconnecting to Gemini...");
 
-        boolean started;
-        try {
-            started = start(lastSessionApiKey);
-        } finally {
+        boolean started = start(lastSessionApiKey);
+        if (!started) {
             reconnecting.set(false);
-        }
-
-        if (!started && lastErrorMessage.isEmpty()) {
-            lastErrorMessage = "Gemini reconnection could not be started.";
+            if (lastErrorMessage.isEmpty()) {
+                lastErrorMessage = "Gemini reconnection could not be started.";
+            }
         }
         return started;
     }
 
     public synchronized void stop() {
         active.set(false);
+        reconnecting.set(false);
         muted = false;
         releaseResources();
         commitPendingTranscripts();
@@ -745,6 +745,7 @@ public final class GeminiLiveViewModel {
     }
 
     private void failSession(String message) {
+        reconnecting.set(false);
         if (!active.compareAndSet(true, false)) {
             return;
         }
