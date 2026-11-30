@@ -48,16 +48,6 @@ public class MainActivity extends Activity {
     private int setupPage = 0;
     private TextView callStatusText;
 
-    private ConversationEngine engine;
-    private String storedApiKey;
-    private TextView muteButton;
-    private TextView closeButton;
-    private TextView speakerButton;
-    private boolean muted;
-    private boolean speakerphone = true;
-    private EchoGuard.Mode echoMode = EchoGuard.Mode.ADVANCED;
-    private CallOrbView callOrb;
-
     private android.window.OnBackInvokedCallback backCallback;
 
 
@@ -80,11 +70,6 @@ public class MainActivity extends Activity {
 
 
     @Override protected void onDestroy() {
-
-        if (engine != null) {
-            engine.stopCall();
-            engine = null;
-        }
 
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher()
@@ -809,6 +794,14 @@ public class MainActivity extends Activity {
 
 
     private void showCallScreen() {
+        if (android.os.Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                new String[]{android.Manifest.permission.RECORD_AUDIO}, 701
+            );
+            return;
+        }
         setupPage = 3;
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
@@ -852,7 +845,7 @@ public class MainActivity extends Activity {
         page.addView(callStatusText);
         gap(page, dp(10));
 
-        callOrb = new CallOrbView();
+        CallOrbView callOrb = new CallOrbView();
         page.addView(callOrb,
             new LinearLayout.LayoutParams(dp(270), dp(270)));
 
@@ -862,113 +855,27 @@ public class MainActivity extends Activity {
         LinearLayout controls = row();
         controls.setGravity(Gravity.CENTER);
 
-        muteButton = text("🎙", 25, Color.WHITE, true);
-        muteButton.setGravity(Gravity.CENTER);
-        muteButton.setBackground(shape(0xff26334f, dp(34), dp(1), 0xff52658e));
-        muteButton.setContentDescription("Mute microphone");
-        controls.addView(muteButton,
+        TextView mute = text("🎙", 25, Color.WHITE, true);
+        mute.setGravity(Gravity.CENTER);
+        mute.setBackground(shape(0xff26334f, dp(34), dp(1), 0xff52658e));
+        mute.setContentDescription("Mute microphone");
+        controls.addView(mute,
             new LinearLayout.LayoutParams(dp(68), dp(68)));
 
         View controlGap = new View(this);
         controls.addView(controlGap,
-            new LinearLayout.LayoutParams(dp(30), 1));
+            new LinearLayout.LayoutParams(dp(38), 1));
 
-        closeButton = text("GO", 20, Color.WHITE, true);
-        closeButton.setGravity(Gravity.CENTER);
-        closeButton.setBackground(shape(0xff159447, dp(36), 0, 0));
-        closeButton.setContentDescription("Start call");
-        controls.addView(closeButton,
+        TextView close = text("GO", 20, Color.WHITE, true);
+        close.setGravity(Gravity.CENTER);
+        close.setBackground(shape(0xff159447, dp(36), 0, 0));
+        close.setContentDescription("Start call");
+        controls.addView(close,
             new LinearLayout.LayoutParams(dp(68), dp(68)));
 
-        View controlGap2 = new View(this);
-        controls.addView(controlGap2,
-            new LinearLayout.LayoutParams(dp(30), 1));
-
-        speakerButton = text("🔊", 22, Color.WHITE, true);
-        speakerButton.setGravity(Gravity.CENTER);
-        speakerButton.setBackground(shape(0xff26334f, dp(34), dp(1), 0xff52658e));
-        speakerButton.setContentDescription("Speakerphone");
-        controls.addView(speakerButton,
-            new LinearLayout.LayoutParams(dp(68), dp(68)));
 
         page.addView(controls);
-        gap(page, dp(14));
-
-        // Echo Guard mode selector.
-        LinearLayout echoRow = row();
-        echoRow.setGravity(Gravity.CENTER);
-        final String[] echoLabels = {"Hardware", "Software", "Advanced"};
-        final EchoGuard.Mode[] echoModes = {
-            EchoGuard.Mode.HARDWARE,
-            EchoGuard.Mode.SOFTWARE,
-            EchoGuard.Mode.ADVANCED
-        };
-        for (int i = 0; i < echoLabels.length; i++) {
-            final int idx = i;
-            boolean active = (echoModes[idx] == echoMode);
-            TextView pill = text(echoLabels[idx], 12, Color.WHITE, true);
-            pill.setPadding(dp(12), dp(8), dp(12), dp(8));
-            pill.setBackground(shape(active ? blue : 0xff26334f,
-                dp(20), dp(1), active ? cyan : 0xff52658e));
-            if (idx > 0) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-                lp.leftMargin = dp(8);
-                echoRow.addView(pill, lp);
-            } else {
-                echoRow.addView(pill);
-            }
-            pill.setOnClickListener(v -> {
-                echoMode = echoModes[idx];
-                if (engine != null) engine.setEchoGuardMode(echoMode);
-                for (int j = 0; j < echoRow.getChildCount(); j++) {
-                    TextView p = (TextView) echoRow.getChildAt(j);
-                    boolean on = (echoModes[j] == echoMode);
-                    p.setBackground(shape(on ? blue : 0xff26334f,
-                        dp(20), dp(1), on ? cyan : 0xff52658e));
-                }
-                callStatusText.setText("Echo Guard: " + echoLabels[idx]);
-            });
-        }
-        page.addView(echoRow);
-        gap(page, dp(16));
-
-        muteButton.setOnClickListener(v -> {
-            muted = !muted;
-            if (engine != null) engine.setMuted(muted);
-            muteButton.setText(muted ? "🔇" : "🎙");
-            muteButton.setBackground(shape(
-                muted ? 0xff4a2a2a : 0xff26334f,
-                dp(34), dp(1),
-                muted ? 0xffff6b6b : 0xff52658e));
-            callStatusText.setText(muted ? "Microphone muted" : "Microphone on");
-        });
-
-        speakerButton.setOnClickListener(v -> {
-            speakerphone = !speakerphone;
-            if (engine != null) engine.setSpeakerphone(speakerphone);
-            speakerButton.setText(speakerphone ? "🔊" : "🎧");
-            speakerButton.setBackground(shape(
-                speakerphone ? 0xff26334f : 0xff2a4a2a,
-                dp(34), dp(1),
-                speakerphone ? 0xff52658e : 0xff6bff6b));
-            callStatusText.setText(speakerphone ? "Speakerphone on" : "Earpiece");
-        });
-
-        closeButton.setOnClickListener(v -> {
-            if (engine == null || engine.getState() == ConversationEngine.State.IDLE) {
-                startConversation();
-            } else {
-                stopConversation();
-            }
-        });
-
-        // Preload the encrypted API key for the conversation engine.
-        new Thread(() -> {
-            try {
-                storedApiKey = loadApiKeySecurely();
-            } catch (Exception ignored) {
-            }
-        }, "Laiba-KeyLoad").start();
+        gap(page, dp(18));
 
         View bottomSpace = new View(this);
         page.addView(bottomSpace, new LinearLayout.LayoutParams(1, 0, 0.25f));
@@ -988,129 +895,38 @@ public class MainActivity extends Activity {
 
 
 
-    private void startConversation() {
-        if (!hasInternetConnection()) {
-            callStatusText.setText("No internet connection");
-            return;
-        }
-        if (storedApiKey == null) {
-            callStatusText.setText("Loading API key…");
-            loadStoredKeyAndStart();
-            return;
-        }
-        ensureAudioPermissionThenStart();
-    }
-
-    private void loadStoredKeyAndStart() {
-        new Thread(() -> {
-            try {
-                String key = loadApiKeySecurely();
-                if (key == null) {
-                    runOnUiThread(() -> {
-                        callStatusText.setText("No API key configured");
-                        showVerification();
-                    });
-                    return;
-                }
-                storedApiKey = key;
-                runOnUiThread(this::ensureAudioPermissionThenStart);
-            } catch (Exception e) {
-                runOnUiThread(() -> callStatusText.setText("Failed to load key"));
-            }
-        }, "Laiba-KeyLoad2").start();
-    }
-
-    private void ensureAudioPermissionThenStart() {
-        if (Build.VERSION.SDK_INT >= 23 &&
-                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
-                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(
-                new String[]{android.Manifest.permission.RECORD_AUDIO}, 1001);
-            return;
-        }
-        beginConversation();
-    }
 
     @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions,
-            int[] grantResults) {
+    public void onRequestPermissionsResult(
+            int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == 1001) {
-            if (grantResults.length > 0 && grantResults[0]
-                    == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                beginConversation();
+
+        if (requestCode == 701) {
+            if (grantResults.length > 0 &&
+                grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                showCallScreen();
             } else {
-                callStatusText.setText("Microphone permission required");
+                new android.app.AlertDialog.Builder(this)
+                    .setTitle("Microphone permission required")
+                    .setMessage("Allow microphone access to enter Call Mode.")
+                    .setPositiveButton("Try again", (dialog, which) ->
+                        requestPermissions(
+                            new String[]{android.Manifest.permission.RECORD_AUDIO},
+                            701
+                        ))
+                    .setNegativeButton("Cancel", null)
+                    .show();
             }
         }
-    }
-
-    private void beginConversation() {
-        engine = new ConversationEngine(this, storedApiKey,
-            new ConversationEngine.UiListener() {
-                @Override
-                public void onStateChanged(ConversationEngine.State state) {
-                    runOnUiThread(() -> {
-                        switch (state) {
-                            case CONNECTING:
-                                closeButton.setText("…");
-                                callStatusText.setText("Connecting to Gemini Live…");
-                                break;
-                            case ACTIVE:
-                                closeButton.setText("END");
-                                closeButton.setBackground(shape(
-                                    0xffb3413d, dp(36), 0, 0));
-                                callStatusText.setText("Connected — talk to Laiba");
-                                break;
-                            case IDLE:
-                                closeButton.setText("GO");
-                                closeButton.setBackground(shape(
-                                    0xff159447, dp(36), 0, 0));
-                                callStatusText.setText("Call Mode");
-                                break;
-                            default:
-                                break;
-                        }
-                    });
-                }
-
-                @Override
-                public void onSpeakingChanged(boolean speaking) {
-                    runOnUiThread(() -> {
-                        if (callOrb != null) callOrb.setSpeaking(speaking);
-                    });
-                }
-
-                @Override
-                public void onStatusMessage(String message) {
-                    runOnUiThread(() -> callStatusText.setText(message));
-                }
-            });
-        engine.setMuted(muted);
-        engine.setSpeakerphone(speakerphone);
-        engine.setEchoGuardMode(echoMode);
-        engine.startCall();
-    }
-
-    private void stopConversation() {
-        if (engine != null) engine.stopCall();
-        closeButton.setText("GO");
-        closeButton.setBackground(shape(0xff159447, dp(36), 0, 0));
-        callStatusText.setText("Call Mode");
     }
 
     private class CallOrbView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final long start = System.currentTimeMillis();
-        private volatile boolean speaking;
 
         CallOrbView() {
             super(MainActivity.this);
             setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        }
-
-        void setSpeaking(boolean s) {
-            speaking = s;
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -1119,10 +935,8 @@ public class MainActivity extends Activity {
             float cx = getWidth() / 2f;
             float cy = getHeight() / 2f;
             float time = (System.currentTimeMillis() - start) / 1000f;
-            float amp = speaking ? .18f : .075f;
-            float freq = speaking ? 6f : 2.8f;
-            float pulse = 1f + amp *
-                (float)(.5 + .5 * Math.sin(time * freq));
+            float pulse = 1f + .075f *
+                (float)(.5 + .5 * Math.sin(time * 2.8f));
             float radius = dp(72) * pulse;
 
             paint.setStyle(Paint.Style.STROKE);

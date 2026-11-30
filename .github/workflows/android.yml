@@ -66,17 +66,16 @@ jobs:
           test -s "$RUNNER_TEMP/laiba-release.jks"
           echo "LAIBA_KEYSTORE_PATH=$RUNNER_TEMP/laiba-release.jks" >> "$GITHUB_ENV"
 
-      - name: Verify Android voice engine sources
+      - name: Verify Android application sources
         run: |
           set -euo pipefail
           test -s app/src/main/java/com/laiba/assistant/MainActivity.java
-          test -s app/src/main/java/com/laiba/assistant/ConversationEngine.java
-          test -s app/src/main/java/com/laiba/assistant/GeminiLiveSession.java
-          test -s app/src/main/java/com/laiba/assistant/GeminiTtsEngine.java
-          test -s app/src/main/java/com/laiba/assistant/EchoGuard.java
           test -s app/src/main/AndroidManifest.xml
+          grep -q 'package com.laiba.assistant;' app/src/main/java/com/laiba/assistant/MainActivity.java
           grep -q 'android.permission.RECORD_AUDIO' app/src/main/AndroidManifest.xml
-          echo "Voice engine source checks passed."
+          grep -q 'requestPermissions(' app/src/main/java/com/laiba/assistant/MainActivity.java
+          grep -q 'onRequestPermissionsResult' app/src/main/java/com/laiba/assistant/MainActivity.java
+          echo "UI-only Android source and microphone permission checks passed."
 
       - name: Build signed release APK
         env:
