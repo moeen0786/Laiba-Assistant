@@ -209,18 +209,26 @@ public final class GeminiLiveWebSocketClient implements Closeable {
     }
 
     private boolean indicatesModelRejected(int code, String reason) {
-        if (code == 404) return true;
-        if (reason == null) return false;
+        if (reason == null || reason.trim().isEmpty()) return false;
 
         String value = reason.toLowerCase(java.util.Locale.US);
-        boolean rejected = value.contains("model") &&
-            (value.contains("not found") ||
-             value.contains("not supported") ||
-             value.contains("invalid") ||
-             value.contains("not available") ||
-             value.contains("unsupported"));
 
-        return rejected && (code == 1008 || code == 0);
+        boolean mentionsModel =
+            value.contains("model") || value.contains("models/");
+
+        boolean rejected =
+            value.contains("not found") ||
+            value.contains("not supported") ||
+            value.contains("invalid") ||
+            value.contains("not available") ||
+            value.contains("unsupported") ||
+            value.contains("does not exist") ||
+            value.contains("unknown model");
+
+        boolean relevantErrorCode =
+            code == 400 || code == 404 || code == 1008;
+
+        return mentionsModel && rejected && relevantErrorCode;
     }
 
     private synchronized boolean retryWithFallback() {
