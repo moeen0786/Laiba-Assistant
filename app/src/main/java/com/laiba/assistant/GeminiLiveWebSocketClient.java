@@ -272,20 +272,19 @@ public final class GeminiLiveWebSocketClient implements Closeable {
             case 1000:
                 return detail.isEmpty()
                     ? "Session completed"
-                    : "Server closed: " + detail;
+                    : "Server closed normally: " + detail;
 
             case 1007:
-                return "Invalid API Key or payload: " +
-                    (detail.isEmpty()
-                        ? "Please verify your Google AI Studio key"
-                        : detail);
+                return "Invalid WebSocket payload (code 1007)" +
+                    (detail.isEmpty() ? "" : ": " + detail);
 
             case 1008:
-                return "Policy violation / Model error: " +
-                    (detail.isEmpty() ? "Model rejected setup" : detail);
+                return "WebSocket policy violation (code 1008)" +
+                    (detail.isEmpty() ? "" : ": " + detail);
 
             case 1006:
-                return "Connection interrupted unexpectedly (code 1006)";
+                return "Connection interrupted unexpectedly (code 1006)" +
+                    (detail.isEmpty() ? "" : ": " + detail);
 
             default:
                 return "Connection closed (" + code + "): " +
@@ -293,7 +292,7 @@ public final class GeminiLiveWebSocketClient implements Closeable {
         }
     }
 
-    private void sendSetup() {
+    pri    private void sendSetup() {
         try {
             JSONObject setup = new JSONObject();
             JSONObject setupMessage = new JSONObject();
@@ -312,24 +311,42 @@ public final class GeminiLiveWebSocketClient implements Closeable {
             setup.put("generationConfig", generation);
             setup.put("systemInstruction", new JSONObject().put(
                 "parts", new JSONArray().put(new JSONObject().put(
-"text", systemPrompt
+                    "text", systemPrompt
                 ))
             ));
-
 
             setup.put("inputAudioTranscription", new JSONObject());
             setup.put("outputAudioTranscription", new JSONObject());
 
             setupMessage.put("setup", setup);
+
             if (!sendJson(setupMessage)) {
-                notifyError("Could not send Gemini setup message.");
+                failSetup("Could not send Gemini setup message.");
             }
         } catch (Exception e) {
-            notifyError("Could not prepare Gemini setup: " + e.getMessage());
+            String detail = e.getMessage();
+            failSetup("Could not prepare Gemini setup" +
+                (detail == null || detail.trim().isEmpty()
+                    ? "." : ": " + detail));
         }
     }
 
-    public boolean sendAudioChunk(short[] samples) {
+    private void failSetup(String message) {
+        setupComplete.set(false);
+        connected.set(false);
+        closing.set(true);
+
+        WebSocket current = socket;
+        socket = null;
+
+        if (current != null) {
+            current.close(1000, "Gemini setup failed");
+        }
+
+        notifyError(message);
+    }
+
+lic boolean sendAudioChunk(short[] samples) {
         if (samples == null || samples.length == 0 ||
             !connected.get() || !setupComplete.get()) return false;
 
