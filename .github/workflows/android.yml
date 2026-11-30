@@ -66,20 +66,27 @@ jobs:
           test -s "$RUNNER_TEMP/laiba-release.jks"
           echo "LAIBA_KEYSTORE_PATH=$RUNNER_TEMP/laiba-release.jks" >> "$GITHUB_ENV"
 
-      - name: Verify Java voice integration sources
+      - name: Verify UI-only app and API validation
         run: |
           set -euo pipefail
-          test -s app/src/main/java/com/laiba/assistant/MainActivity.java
-          test -s app/src/main/java/com/laiba/assistant/GeminiLiveViewModel.java
-          test -s app/src/main/java/com/laiba/assistant/GeminiAudioEngine.java
-          test -s app/src/main/java/com/laiba/assistant/GeminiLiveWebSocketClient.java
-          grep -q "class GeminiLiveViewModel" app/src/main/java/com/laiba/assistant/GeminiLiveViewModel.java
-          if grep -RniE 'Groq|groq|llama|whisper|TextToSpeech|UtteranceProgressListener' app/src/main/java; then
-            echo "ERROR: Retired voice provider code remains."
+          MAIN=app/src/main/java/com/laiba/assistant/MainActivity.java
+          MANIFEST=app/src/main/AndroidManifest.xml
+
+          test -s "$MAIN"
+          grep -q 'verifyGoogleApiKey' "$MAIN"
+          grep -q 'startStoredKeyCheck' "$MAIN"
+          grep -q 'showCallScreen' "$MAIN"
+          grep -q 'hasValidatedInternet' "$MAIN"
+          grep -q 'android.permission.INTERNET' "$MANIFEST"
+          grep -q 'android.permission.ACCESS_NETWORK_STATE' "$MANIFEST"
+
+          if grep -RniE 'GeminiLiveViewModel|GeminiAudioEngine|GeminiLiveWebSocketClient|AudioRecord|AudioTrack|OkHttpClient|Gson' app/src/main/java app/build.gradle; then
+            echo "ERROR: Removed backend references remain"
             exit 1
           fi
-          grep -q "okhttp:4.12.0" app/build.gradle
-          echo "Java voice integration source verification passed."
+
+          echo "UI-only app verification passed."
+
       - name: Build signed release APK
         env:
           LAIBA_STORE_PASSWORD: ${{ secrets.LAIBA_STORE_PASSWORD }}
