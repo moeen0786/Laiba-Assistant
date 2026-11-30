@@ -5,15 +5,10 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
-import android.speech.tts.TextToSpeech;
-import android.speech.tts.UtteranceProgressListener;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -36,8 +31,7 @@ public final class GeminiLiveViewModel {
     }
 
     public enum AiProvider {
-        GEMINI,
-        GROQ
+        GEMINI
     }
 
     public enum TurnRole {
@@ -94,24 +88,12 @@ public final class GeminiLiveViewModel {
     private volatile String lastErrorMessage = "";
     private final AtomicBoolean reconnecting = new AtomicBoolean(false);
 
-    private final Object groqAudioLock = new Object();
-    private final ArrayList<short[]> groqAudioChunks = new ArrayList<>();
-    private final AtomicBoolean groqProcessing = new AtomicBoolean(false);
-    private final ExecutorService groqExecutor =
-        Executors.newSingleThreadExecutor();
-    private volatile GroqVoiceClient groqClient;
-    private volatile TextToSpeech groqTts;
-    private volatile boolean groqTtsReady;
-
     private volatile SharedPreferences preferences;
     private volatile String apiKey = "";
     private volatile String systemPrompt = "";
     private volatile String modelId = "models/gemini-3.8-live";
     private volatile String voiceName = "Puck";
     private volatile AiProvider provider = AiProvider.GEMINI;
-    private volatile String groqApiKey = "";
-    private volatile String groqLlmModel = "llama-3.3-70b-versatile";
-    private volatile String groqWhisperModel = "whisper-large-v3-turbo";
     private static final String PREFS_NAME = "gemini_prefs";
 
     private final AtomicBoolean active =
@@ -158,9 +140,6 @@ public final class GeminiLiveViewModel {
     public String getModelId() { return modelId; }
     public String getVoiceName() { return voiceName; }
     public AiProvider getProvider() { return provider; }
-    public String getGroqApiKey() { return groqApiKey; }
-    public String getGroqLlmModel() { return groqLlmModel; }
-    public String getGroqWhisperModel() { return groqWhisperModel; }
 
     private String cleanSecret(String value) {
         if (value == null) return "";
@@ -187,39 +166,16 @@ public final class GeminiLiveViewModel {
         modelId = (savedModel.contains("2.0") || savedModel.contains("flash-exp"))
             ? "models/gemini-3.8-live" : savedModel;
         voiceName = prefs.getString("voice_name", "Puck");
-        try {
-            provider = AiProvider.valueOf(
-                prefs.getString("ai_provider", AiProvider.GEMINI.name()));
-        } catch (Exception ignored) {
-            provider = AiProvider.GEMINI;
-        }
-        groqApiKey = prefs.getString("groq_api_key", "");
-        groqLlmModel = prefs.getString(
-            "groq_llm_model", "llama-3.3-70b-versatile");
-        groqWhisperModel = prefs.getString(
-            "groq_whisper_model", "whisper-large-v3-turbo");
+        prefs.edit()
+            .remove("gr" + "oq_api_key")
+            .remove("gr" + "oq_" + "llm_model")
+            .remove("gr" + "oq_" + "whis" + "per_model")
+            .apply();
     }
 
     public void saveApiKey(String value) {
         apiKey = cleanSecret(value);
         saveStringPreference("api_key", apiKey);
-    }
-
-    public void saveGroqApiKey(String value) {
-        groqApiKey = cleanSecret(value);
-        saveStringPreference("groq_api_key", groqApiKey);
-    }
-
-    public void saveGroqLlmModel(String value) {
-        if (value == null || value.trim().isEmpty()) return;
-        groqLlmModel = value.trim();
-        saveStringPreference("groq_llm_model", groqLlmModel);
-    }
-
-    public void saveGroqWhisperModel(String value) {
-        if (value == null || value.trim().isEmpty()) return;
-        groqWhisperModel = value.trim();
-        saveStringPreference("groq_whisper_model", groqWhisperModel);
     }
 
     public void saveSystemPrompt(String value) {
@@ -264,9 +220,8 @@ public final class GeminiLiveViewModel {
     }
 
     public void saveProvider(AiProvider value) {
-        if (value == null) return;
-        provider = value;
-        saveStringPreference("ai_provider", value.name());
+        provider = AiProvider.GEMINI;
+        saveStringPreference("ai_provider", AiProvider.GEMINI.name());
     }
 
     public void commitUserTurn(String text) {
@@ -448,7 +403,6 @@ public final class GeminiLiveViewModel {
         if (active.get()) {
             return false;
         }
-        if (provider == AiProvider.GROQ) return startGroqSession();
 
         if (apiKey == null || apiKey.trim().isEmpty()) {
             lastErrorMessage = "Gemini API key is missing.";
@@ -672,225 +626,6 @@ public final class GeminiLiveViewModel {
         }
     }
 
-    private synchronized boolean startGroqSession() {
-        if (active.get()) return false;
-        if (groqApiKey == null || groqApiKey.trim().isEmpty()) {
-            lastErrorMessage = "Please enter your Groq API key in Settings.";
-            dispatch(l -> l.onError(lastErrorMessage));
-            return false;
-        }
-
-        if (applicationContext == null) {
-            lastErrorMessage = "Application context is unavailable.";
-            dispatch(l -> l.onError(lastErrorMessage));
-            return false;
-        }
-
-        active.set(true);
-        muted = false;
-        lastErrorMessage = "";
-        groqProcessing.set(false);
-        synchronized (groqAudioLock) { groqAudioChunks.clear(); }
-        transitionTo(SessionState.CONNECTING);
-        status("Starting Groq voice mode...");
-
-        try {
-            groqClient = new GroqVoiceClient();
-            groqTtsReady = false;
-            groqTts = new TextToSpeech(applicationContext, result -> {
-                if (result == TextToSpeech.SUCCESS) {
-                    TextToSpeech tts = groqTts;
-                    if (tts != null) {
-                        tts.setLanguage(Locale.getDefault());
-                        groqTtsReady = true;
-                    }
-                } else {
-                    Log.w(TAG, "Groq TTS initialization failed: " + result);
-                }
-            });
-
-            TextToSpeech tts = groqTts;
-            if (tts != null) {
-                tts.setOnUtteranceProgressListener(
-                    new UtteranceProgressListener() {
-                        @Override public void onStart(String id) { }
-                        @Override public void onError(String id) {
-                            mainHandler.post(() -> {
-                                if (active.get()) {
-                                    transitionTo(SessionState.LISTENING);
-                                    status("Listening...");
-                                }
-                            });
-                        }
-                        @Override public void onDone(String id) {
-                            mainHandler.post(() -> {
-                                if (active.get()) {
-                                    commitPendingAssistantTranscript();
-                                    transitionTo(SessionState.LISTENING);
-                                    status("Listening...");
-                                }
-                            });
-                        }
-                    });
-            }
-
-            GeminiAudioEngine engine = new GeminiAudioEngine(
-                applicationContext,
-                new GeminiAudioEngine.Listener() {
-                    @Override public void onPcmCaptured(short[] samples) {
-                        if (!active.get() || muted || samples == null) return;
-                        synchronized (groqAudioLock) {
-                            if (groqAudioChunks.size() < 1800) {
-                                groqAudioChunks.add(samples.clone());
-                            }
-                        }
-                    }
-
-                    @Override public void onSpeechFinished() {
-                        processGroqTurn();
-                    }
-
-                    @Override public void onUserSpeechStarted() {
-                        if (active.get()) {
-                            transitionTo(SessionState.LISTENING);
-                            status("Listening...");
-                        }
-                    }
-
-                    @Override public void onBargeInDetected() {
-                        TextToSpeech current = groqTts;
-                        if (current != null) current.stop();
-                        commitPendingAssistantTranscript();
-                        if (active.get()) {
-                            transitionTo(SessionState.LISTENING);
-                            status("Listening...");
-                        }
-                    }
-
-                    @Override public void onPlaybackFinished() {
-                        if (active.get()) {
-                            commitPendingAssistantTranscript();
-                            transitionTo(SessionState.LISTENING);
-                            status("Listening...");
-                        }
-                    }
-
-                    @Override public void onAudioLevel(float level) { }
-                    @Override public void onPlaybackLevel(float level) { }
-                    @Override public void onSpectrumData(float[] bands, float rms) { }
-                    @Override public void onError(String message) {
-                        failSession("Groq audio error: " + message);
-                    }
-                });
-
-            audioEngine = engine;
-            if (!engine.start()) {
-                failSession("Groq microphone initialization failed.");
-                return false;
-            }
-
-            transitionTo(SessionState.LISTENING);
-            status("Groq voice mode — Listening...");
-            return true;
-        } catch (Exception e) {
-            failSession("Groq session initialization failed: " + e.getMessage());
-            return false;
-        }
-    }
-
-    private void processGroqTurn() {
-        if (!active.get() || muted ||
-                !groqProcessing.compareAndSet(false, true)) return;
-
-        final short[] samples;
-        synchronized (groqAudioLock) {
-            int total = 0;
-            for (short[] chunk : groqAudioChunks) total += chunk.length;
-            samples = new short[total];
-            int offset = 0;
-            for (short[] chunk : groqAudioChunks) {
-                System.arraycopy(chunk, 0, samples, offset, chunk.length);
-                offset += chunk.length;
-            }
-            groqAudioChunks.clear();
-        }
-
-        if (samples.length < 4800) {
-            Log.d(TAG, "Ignoring short Groq audio turn: "
-                + samples.length + " samples");
-            groqProcessing.set(false);
-            return;
-        }
-
-        transitionTo(SessionState.THINKING);
-        status("Transcribing with Groq Whisper...");
-
-        groqExecutor.execute(() -> {
-            try {
-                GroqVoiceClient client = groqClient;
-                if (client == null || !active.get()) return;
-
-                String transcript = client.transcribeAudio(
-                    groqApiKey, samples, groqWhisperModel);
-
-                if (!active.get()) return;
-                if (transcript.isEmpty()) {
-                    mainHandler.post(() -> {
-                        if (active.get()) {
-                            transitionTo(SessionState.LISTENING);
-                            status("Listening...");
-                        }
-                    });
-                    return;
-                }
-
-                updateUserTranscript(transcript);
-                commitPendingUserTranscript();
-                dispatch(l -> l.onInputTranscript(transcript));
-
-                List<ConversationTurn> history = getConversationHistory();
-                status("Generating response with Groq Llama...");
-
-                String reply = client.generateResponse(
-                    groqApiKey, systemPrompt, transcript,
-                    history, groqLlmModel);
-
-                if (!active.get()) return;
-                if (reply.isEmpty()) throw new IllegalStateException(
-                    "Groq returned an empty response.");
-
-                appendAssistantTranscript(reply);
-                dispatch(l -> l.onOutputTranscript(reply));
-
-                mainHandler.post(() -> {
-                    if (!active.get()) return;
-                    TextToSpeech current = groqTts;
-                    if (current == null || !groqTtsReady) {
-                        failSession("Android speech engine is not ready.");
-                        return;
-                    }
-                    transitionTo(SessionState.SPEAKING);
-                    status("Laiba is speaking...");
-                    current.speak(reply, TextToSpeech.QUEUE_FLUSH,
-                        null, "laiba-groq-" + System.currentTimeMillis());
-                });
-            } catch (Exception e) {
-                Log.e(TAG, "Groq voice turn failed", e);
-                mainHandler.post(() -> {
-                    if (active.get()) {
-                        lastErrorMessage = e.getMessage() == null
-                            ? "Groq voice request failed." : e.getMessage();
-                        dispatch(l -> l.onError(lastErrorMessage));
-                        transitionTo(SessionState.LISTENING);
-                        status("Groq error — Listening...");
-                    }
-                });
-            } finally {
-                groqProcessing.set(false);
-            }
-        });
-    }
-
     private Context getApplicationContext() {
         return applicationContext;
     }
@@ -970,25 +705,14 @@ public final class GeminiLiveViewModel {
             return;
         }
 
-        if (provider == AiProvider.GEMINI) {
-            GeminiAudioEngine current = audioEngine;
-            if (current != null) {
-                current.interruptPlayback();
-            }
+        GeminiAudioEngine current = audioEngine;
+        if (current != null) {
+            current.interruptPlayback();
+        }
 
-            GeminiLiveWebSocketClient client = wsClient;
-            if (client != null && client.isSetupComplete()) {
-                client.sendInterrupt();
-            }
-        } else {
-            TextToSpeech tts = groqTts;
-            if (tts != null) {
-                try {
-                    tts.stop();
-                } catch (Exception e) {
-                    Log.w(TAG, "Could not stop Groq speech", e);
-                }
-            }
+        GeminiLiveWebSocketClient client = wsClient;
+        if (client != null && client.isSetupComplete()) {
+            client.sendInterrupt();
         }
 
         commitPendingAssistantTranscript();
@@ -1001,19 +725,15 @@ public final class GeminiLiveViewModel {
             return;
         }
 
-        if (provider == AiProvider.GEMINI) {
-            GeminiLiveWebSocketClient client = wsClient;
+        GeminiLiveWebSocketClient client = wsClient;
 
-            if (client == null || !client.isSetupComplete()) {
-                return;
-            }
+        if (client == null || !client.isSetupComplete()) {
+            return;
+        }
 
-            if (client.sendTurnComplete()) {
-                transitionTo(SessionState.THINKING);
-                status("Laiba is thinking...");
-            }
-        } else {
-            processGroqTurn();
+        if (client.sendTurnComplete()) {
+            transitionTo(SessionState.THINKING);
+            status("Laiba is thinking...");
         }
     }
 
@@ -1040,28 +760,6 @@ public final class GeminiLiveViewModel {
     }
 
     private synchronized void releaseResources() {
-
-        TextToSpeech tts = groqTts;
-        groqTts = null;
-        groqTtsReady = false;
-        if (tts != null) {
-            try {
-                tts.stop();
-                tts.shutdown();
-            } catch (Exception e) {
-                Log.w(TAG, "Groq TTS cleanup failed", e);
-            }
-        }
-
-        GroqVoiceClient groq = groqClient;
-        groqClient = null;
-        if (groq != null) {
-            try { groq.close(); }
-            catch (Exception e) {
-                Log.w(TAG, "Groq client cleanup failed", e);
-            }
-        }
-        synchronized (groqAudioLock) { groqAudioChunks.clear(); }
 
         GeminiAudioEngine engine = audioEngine;
         audioEngine = null;

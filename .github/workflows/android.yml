@@ -73,9 +73,11 @@ jobs:
           test -s app/src/main/java/com/laiba/assistant/GeminiLiveViewModel.java
           test -s app/src/main/java/com/laiba/assistant/GeminiAudioEngine.java
           test -s app/src/main/java/com/laiba/assistant/GeminiLiveWebSocketClient.java
-          test -s app/src/main/java/com/laiba/assistant/GroqVoiceClient.java
           grep -q "class GeminiLiveViewModel" app/src/main/java/com/laiba/assistant/GeminiLiveViewModel.java
-          grep -q "class GroqVoiceClient" app/src/main/java/com/laiba/assistant/GroqVoiceClient.java
+          if grep -RniE 'Groq|groq|llama|whisper|TextToSpeech|UtteranceProgressListener' app/src/main/java; then
+            echo "ERROR: Retired voice provider code remains."
+            exit 1
+          fi
           grep -q "okhttp:4.12.0" app/build.gradle
           echo "Java voice integration source verification passed."
       - name: Build signed release APK
