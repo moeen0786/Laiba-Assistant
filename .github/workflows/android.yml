@@ -18,7 +18,7 @@ jobs:
     steps:
       - name: Create or reuse development PR
         env:
-          GH_TOKEN: ${{ secrets.LAIBA_GH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head laiba-self-development --base main --state open --json number --jq '.[0].number')
           if [ -z "$PR" ]; then
@@ -121,7 +121,7 @@ jobs:
     steps:
       - name: Count successful APK records and merge at 15
         env:
-          GH_TOKEN: ${{ secrets.LAIBA_GH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
