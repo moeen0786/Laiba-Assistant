@@ -794,14 +794,6 @@ public class MainActivity extends Activity {
 
 
     private void showCallScreen() {
-        if (android.os.Build.VERSION.SDK_INT >= 23 &&
-            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(
-                new String[]{android.Manifest.permission.RECORD_AUDIO}, 701
-            );
-            return;
-        }
         setupPage = 3;
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
@@ -877,6 +869,19 @@ public class MainActivity extends Activity {
         page.addView(controls);
         gap(page, dp(18));
 
+        close.setOnClickListener(v -> {
+            if (Build.VERSION.SDK_INT >= 23 &&
+                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(
+                    new String[]{android.Manifest.permission.RECORD_AUDIO},
+                    701
+                );
+            } else {
+                callStatusText.setText("Microphone permission granted");
+            }
+        });
+
         View bottomSpace = new View(this);
         page.addView(bottomSpace, new LinearLayout.LayoutParams(1, 0, 0.25f));
 
@@ -904,7 +909,9 @@ public class MainActivity extends Activity {
         if (requestCode == 701) {
             if (grantResults.length > 0 &&
                 grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                showCallScreen();
+                if (callStatusText != null) {
+                    callStatusText.setText("Microphone permission granted");
+                }
             } else {
                 new android.app.AlertDialog.Builder(this)
                     .setTitle("Microphone permission required")
