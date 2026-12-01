@@ -970,12 +970,13 @@ public class MainActivity extends Activity {
             callStatusText.setText("Connecting to Gemini Live...");
         }
 
-        final GeminiLiveSession session = new GeminiLiveSession(
+        final GeminiLiveSession[] sessionHolder = new GeminiLiveSession[1];
+        sessionHolder[0] = new GeminiLiveSession(
             new GeminiLiveSession.Listener() {
                 @Override
                 public void onConnected() {
                     runOnUiThread(() -> {
-                        if (!listening || geminiLiveSession != session) {
+                        if (!listening || geminiLiveSession != sessionHolder[0]) {
                             return;
                         }
 
@@ -1003,11 +1004,11 @@ public class MainActivity extends Activity {
                             @Override
                             public void onAudioData(byte[] pcmData) {
                                 if (!listening ||
-                                        geminiLiveSession != session) {
+                                        geminiLiveSession != sessionHolder[0]) {
                                     return;
                                 }
 
-                                if (!session.sendAudio(pcmData)) {
+                                if (!sessionHolder[0].sendAudio(pcmData)) {
                                     showListeningError(
                                         "Gemini audio connection lost"
                                     );
@@ -1034,10 +1035,10 @@ public class MainActivity extends Activity {
             }
         );
 
-        geminiLiveSession = session;
+        geminiLiveSession = sessionHolder[0];
 
         try {
-            session.connect(geminiApiKey);
+            sessionHolder[0].connect(geminiApiKey);
         } catch (Exception error) {
             showListeningError(
                 "Gemini connection failed: " + error.getMessage()
