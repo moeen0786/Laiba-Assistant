@@ -123,15 +123,11 @@ public final class GeminiLiveSession {
                 .pingInterval(20, TimeUnit.SECONDS)
                 .build();
 
-            okhttp3.HttpUrl wsUrl = okhttp3.HttpUrl.parse(ENDPOINT);
-            if (wsUrl == null) {
-                throw new IllegalStateException("Invalid Gemini Live endpoint");
-            }
+            String authenticatedEndpoint = ENDPOINT + "?key=" +
+                java.net.URLEncoder.encode(apiKey.trim(), "UTF-8");
 
             Request request = new Request.Builder()
-                .url(wsUrl.newBuilder()
-                    .addQueryParameter("key", apiKey.trim())
-                    .build())
+                .url(authenticatedEndpoint)
                 .build();
 
             socket = client.newWebSocket(
@@ -212,15 +208,12 @@ public final class GeminiLiveSession {
 
     private void sendSetup(WebSocket webSocket) {
         try {
-            JSONObject generationConfig = new JSONObject();
-            generationConfig.put(
+            JSONObject setup = new JSONObject();
+            setup.put("model", MODEL);
+            setup.put(
                 "responseModalities",
                 new org.json.JSONArray().put("AUDIO")
             );
-
-            JSONObject setup = new JSONObject();
-            setup.put("model", MODEL);
-            setup.put("generationConfig", generationConfig);
 
             JSONObject message = new JSONObject();
             message.put("setup", setup);
