@@ -672,22 +672,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean verifyGoogleApiKey(String apiKey) throws Exception {
-        HttpURLConnection connection = null;
-        try {
-            URL url = new URL(
-                "https://generativelanguage.googleapis.com/v1beta/models");
-
-            connection = (HttpURLConnection) url.openConnection();
-            connection.setRequestMethod("GET");
-            connection.setRequestProperty("x-goog-api-key", apiKey);
-            connection.setConnectTimeout(15000);
-            connection.setReadTimeout(15000);
-            connection.setInstanceFollowRedirects(false);
-
-            return connection.getResponseCode() == 200;
-        } finally {
-            if (connection != null) connection.disconnect();
-        }
+        return GeminiLiveSession.verifyApiKey(apiKey);
     }
 
     private void showApiKeyPage() {
