@@ -47,6 +47,12 @@ public class MainActivity extends Activity {
     private LinearLayout page;
     private int setupPage = 0;
     private TextView callStatusText;
+    private TextView goButton;
+
+    private GeminiLiveSession geminiLiveSession;
+    private AudioInputManager audioInputManager;
+    private String geminiApiKey;
+    private volatile boolean listening;
 
     private android.window.OnBackInvokedCallback backCallback;
 
@@ -70,6 +76,7 @@ public class MainActivity extends Activity {
 
 
     @Override protected void onDestroy() {
+        stopListening();
 
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher()
@@ -653,7 +660,10 @@ public class MainActivity extends Activity {
                     return;
                 }
 
-                runOnUiThread(this::showCallScreen);
+                runOnUiThread(() -> {
+                    geminiApiKey = key;
+                    showCallScreen();
+                });
 
             } catch (Exception error) {
                 runOnUiThread(this::showVerification);
@@ -770,6 +780,7 @@ public class MainActivity extends Activity {
                     saveApiKeySecurely(key);
 
                     runOnUiThread(() -> {
+                        geminiApiKey = key;
                         keyInput.setText("");
                         showCallScreen();
                     });
@@ -858,18 +869,23 @@ public class MainActivity extends Activity {
         controls.addView(controlGap,
             new LinearLayout.LayoutParams(dp(38), 1));
 
-        TextView close = text("GO", 20, Color.WHITE, true);
-        close.setGravity(Gravity.CENTER);
-        close.setBackground(shape(0xff159447, dp(36), 0, 0));
-        close.setContentDescription("Start call");
-        controls.addView(close,
+        goButton = text("GO", 20, Color.WHITE, true);
+        goButton.setGravity(Gravity.CENTER);
+        goButton.setBackground(shape(0xff159447, dp(36), 0, 0));
+        goButton.setContentDescription("Start listening");
+        controls.addView(goButton,
             new LinearLayout.LayoutParams(dp(68), dp(68)));
 
 
         page.addView(controls);
         gap(page, dp(18));
 
-        close.setOnClickListener(v -> {
+        goButton.setOnClickListener(v -> {
+            if (listening) {
+                stopListening();
+                return;
+            }
+
             if (Build.VERSION.SDK_INT >= 23 &&
                 checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -878,7 +894,7 @@ public class MainActivity extends Activity {
                     701
                 );
             } else {
-                callStatusText.setText("Microphone permission granted");
+                startListening();
             }
         });
 
@@ -909,9 +925,7 @@ public class MainActivity extends Activity {
         if (requestCode == 701) {
             if (grantResults.length > 0 &&
                 grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                if (callStatusText != null) {
-                    callStatusText.setText("Microphone permission granted");
-                }
+                startListening();
             } else {
                 new android.app.AlertDialog.Builder(this)
                     .setTitle("Microphone permission required")
@@ -924,6 +938,157 @@ public class MainActivity extends Activity {
                     .setNegativeButton("Cancel", null)
                     .show();
             }
+        }
+    }
+
+
+    private void startListening() {
+        if (listening) return;
+
+        if (geminiApiKey == null || geminiApiKey.trim().isEmpty()) {
+            if (callStatusText != null) {
+                callStatusText.setText("Gemini API key is unavailable");
+            }
+            return;
+        }
+
+        if (!hasInternetConnection()) {
+            if (callStatusText != null) {
+                callStatusText.setText("Internet connection required");
+            }
+            return;
+        }
+
+        listening = true;
+
+        if (goButton != null) {
+            goButton.setText("STOP");
+            goButton.setContentDescription("Stop listening");
+        }
+
+        if (callStatusText != null) {
+            callStatusText.setText("Connecting to Gemini Live...");
+        }
+
+        final GeminiLiveSession session = new GeminiLiveSession(
+            new GeminiLiveSession.Listener() {
+                @Override
+                public void onConnected() {
+                    runOnUiThread(() -> {
+                        if (!listening || geminiLiveSession != session) {
+                            return;
+                        }
+
+                        if (callStatusText != null) {
+                            callStatusText.setText("Starting microphone...");
+                        }
+
+                        final AudioInputManager input =
+                            new AudioInputManager();
+
+                        audioInputManager = input;
+
+                        input.start(new AudioInputManager.Listener() {
+                            @Override
+                            public void onStarted() {
+                                runOnUiThread(() -> {
+                                    if (listening &&
+                                            audioInputManager == input &&
+                                            callStatusText != null) {
+                                        callStatusText.setText("Listening...");
+                                    }
+                                });
+                            }
+
+                            @Override
+                            public void onAudioData(byte[] pcmData) {
+                                if (!listening ||
+                                        geminiLiveSession != session) {
+                                    return;
+                                }
+
+                                if (!session.sendAudio(pcmData)) {
+                                    showListeningError(
+                                        "Gemini audio connection lost"
+                                    );
+                                }
+                            }
+
+                            @Override
+                            public void onError(String message) {
+                                showListeningError(message);
+                            }
+                        });
+                    });
+                }
+
+                @Override
+                public void onError(String message) {
+                    showListeningError(message);
+                }
+
+                @Override
+                public void onDisconnected() {
+                    showListeningError("Gemini Live disconnected");
+                }
+            }
+        );
+
+        geminiLiveSession = session;
+
+        try {
+            session.connect(geminiApiKey);
+        } catch (Exception error) {
+            showListeningError(
+                "Gemini connection failed: " + error.getMessage()
+            );
+        }
+    }
+
+    private void showListeningError(String message) {
+        runOnUiThread(() -> {
+            if (!listening) return;
+
+            stopListening();
+
+            if (callStatusText != null) {
+                callStatusText.setText(
+                    message == null ? "Listening stopped" : message
+                );
+            }
+        });
+    }
+
+    private void stopListening() {
+        listening = false;
+
+        AudioInputManager input = audioInputManager;
+        audioInputManager = null;
+
+        GeminiLiveSession session = geminiLiveSession;
+        geminiLiveSession = null;
+
+        if (input != null) {
+            try {
+                input.stop();
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (session != null) {
+            try {
+                session.disconnect();
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (goButton != null) {
+            goButton.setText("GO");
+            goButton.setContentDescription("Start listening");
+        }
+
+        if (callStatusText != null) {
+            callStatusText.setText("Call Mode");
         }
     }
 
