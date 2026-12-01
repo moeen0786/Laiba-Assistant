@@ -113,9 +113,7 @@ public final class GeminiLiveSession {
                 @Override
                 public void onFailure(
                         WebSocket ws, Throwable e, Response response) {
-                    error.set(e.getMessage() == null
-                        ? "WebSocket connection failed"
-                        : e.getMessage());
+                    error.set(describeWebSocketFailure(e, response));
                     latch.countDown();
                 }
 
@@ -213,7 +211,7 @@ public final class GeminiLiveSession {
                         if (!disconnecting) {
                             listener.onError(
                                 "Gemini connection failed: " +
-                                safeMessage(error)
+                                describeWebSocketFailure(error, response)
                             );
                         }
 
@@ -375,6 +373,48 @@ public final class GeminiLiveSession {
             client.connectionPool().evictAll();
             client = null;
         }
+    }
+
+    private static String describeWebSocketFailure(
+            Throwable error, Response response) {
+
+        String message = safeMessage(error);
+
+        if (response == null) {
+            return message;
+        }
+
+        String body = "";
+        try {
+            if (response.body() != null) {
+                body = response.body().string();
+            }
+        } catch (Exception ignored) {
+        }
+
+        String detail = "";
+        try {
+            JSONObject json = new JSONObject(body);
+            JSONObject apiError = json.optJSONObject("error");
+            if (apiError != null) {
+                detail = apiError.optString("message", "");
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (detail.trim().isEmpty()) {
+            detail = body.trim();
+        }
+
+        if (detail.length() > 350) {
+            detail = detail.substring(0, 350);
+        }
+
+        if (detail.isEmpty()) {
+            detail = message;
+        }
+
+        return "HTTP " + response.code() + ": " + detail;
     }
 
     private static String safeMessage(Throwable error) {

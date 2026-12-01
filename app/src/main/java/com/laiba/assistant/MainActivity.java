@@ -764,8 +764,15 @@ public class MainActivity extends Activity {
 
                     saveApiKeySecurely(key);
 
+                    String storedKey = loadApiKeySecurely();
+                    if (storedKey == null || !storedKey.equals(key)) {
+                        throw new Exception(
+                            "Stored API key could not be verified"
+                        );
+                    }
+
                     runOnUiThread(() -> {
-                        geminiApiKey = key;
+                        geminiApiKey = storedKey;
                         keyInput.setText("");
                         showCallScreen();
                     });
@@ -773,8 +780,14 @@ public class MainActivity extends Activity {
                 } catch (Exception e) {
                     runOnUiThread(() -> {
                         continueButton.setEnabled(true);
-                        status.setText(
-                            "Verification or secure storage failed.");
+                        String detail = e.getMessage();
+                        if (detail == null || detail.trim().isEmpty()) {
+                            detail = "Unknown error";
+                        }
+                        if (detail.length() > 220) {
+                            detail = detail.substring(0, 220);
+                        }
+                        status.setText("Setup failed: " + detail);
                     });
                 }
             }).start();
