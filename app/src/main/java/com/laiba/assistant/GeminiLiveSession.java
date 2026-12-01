@@ -1,6 +1,7 @@
 package com.laiba.assistant;
 
 import android.util.Base64;
+import android.util.Log;
 
 import org.json.JSONObject;
 
@@ -139,6 +140,8 @@ public final class GeminiLiveSession {
                             WebSocket webSocket,
                             Response response) {
 
+                        Log.i("LAIBA_LIVE", "WS_OPEN http=" + response.code());
+
                         Runnable timeoutTask = () -> {
                             if (!ready && !disconnecting &&
                                     socket == webSocket) {
@@ -162,7 +165,15 @@ public final class GeminiLiveSession {
                     public void onMessage(
                             WebSocket webSocket,
                             String text) {
+                        Log.i("LAIBA_LIVE", "SERVER_TEXT_RECEIVED chars=" + text.length());
                         handleServerMessage(text);
+                    }
+
+                    @Override
+                    public void onMessage(
+                            WebSocket webSocket,
+                            okio.ByteString bytes) {
+                        Log.i("LAIBA_LIVE", "SERVER_BINARY_RECEIVED bytes=" + bytes.size());
                     }
 
                     @Override
@@ -170,6 +181,9 @@ public final class GeminiLiveSession {
                             WebSocket webSocket,
                             Throwable error,
                             Response response) {
+                        Log.e("LAIBA_LIVE", "WS_FAILURE http=" +
+                            (response == null ? "none" : response.code()) +
+                            " error=" + safeMessage(error));
                         ready = false;
 
                         if (!disconnecting) {
@@ -187,6 +201,7 @@ public final class GeminiLiveSession {
                             WebSocket webSocket,
                             int code,
                             String reason) {
+                        Log.w("LAIBA_LIVE", "WS_CLOSED code=" + code + " reason=" + reason);
                         ready = false;
                         cleanup();
 
@@ -210,15 +225,19 @@ public final class GeminiLiveSession {
         try {
             JSONObject setup = new JSONObject();
             setup.put("model", MODEL);
-            setup.put(
+            JSONObject generationConfig = new JSONObject();
+            generationConfig.put(
                 "responseModalities",
                 new org.json.JSONArray().put("AUDIO")
             );
+            setup.put("generationConfig", generationConfig);
 
             JSONObject message = new JSONObject();
             message.put("setup", setup);
 
-            if (!webSocket.send(message.toString())) {
+            boolean queued = webSocket.send(message.toString());
+            Log.i("LAIBA_LIVE", "SETUP_SEND_QUEUED=" + queued);
+            if (!queued) {
                 throw new IllegalStateException(
                     "Unable to send Gemini setup message"
                 );
@@ -235,6 +254,13 @@ public final class GeminiLiveSession {
     private void handleServerMessage(String message) {
         try {
             JSONObject response = new JSONObject(message);
+            java.util.Iterator<String> keys = response.keys();
+            StringBuilder keyList = new StringBuilder();
+            while (keys.hasNext()) {
+                if (keyList.length() > 0) keyList.append(",");
+                keyList.append(keys.next());
+            }
+            Log.i("LAIBA_LIVE", "SERVER_JSON_KEYS=" + keyList);
 
             if (response.has("error")) {
                 JSONObject error = response.optJSONObject("error");
