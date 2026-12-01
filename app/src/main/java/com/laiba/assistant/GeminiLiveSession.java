@@ -210,10 +210,12 @@ public final class GeminiLiveSession {
         try {
             JSONObject setup = new JSONObject();
             setup.put("model", MODEL);
-            setup.put(
+            JSONObject generationConfig = new JSONObject();
+            generationConfig.put(
                 "responseModalities",
                 new org.json.JSONArray().put("AUDIO")
             );
+            setup.put("generationConfig", generationConfig);
 
             JSONObject message = new JSONObject();
             message.put("setup", setup);
