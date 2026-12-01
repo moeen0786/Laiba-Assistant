@@ -208,15 +208,12 @@ public final class GeminiLiveSession {
 
     private void sendSetup(WebSocket webSocket) {
         try {
-            JSONObject generationConfig = new JSONObject();
-            generationConfig.put(
+            JSONObject setup = new JSONObject();
+            setup.put("model", MODEL);
+            setup.put(
                 "responseModalities",
                 new org.json.JSONArray().put("AUDIO")
             );
-
-            JSONObject setup = new JSONObject();
-            setup.put("model", MODEL);
-            setup.put("generationConfig", generationConfig);
 
             JSONObject message = new JSONObject();
             message.put("setup", setup);
