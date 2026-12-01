@@ -5,6 +5,8 @@ import android.util.Base64;
 import org.json.JSONObject;
 
 import java.util.concurrent.TimeUnit;
+import android.os.Handler;
+import android.os.Looper;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -34,6 +36,8 @@ public final class GeminiLiveSession {
     private volatile WebSocket socket;
     private volatile boolean ready;
     private volatile boolean disconnecting;
+    private final Handler setupHandler = new Handler(Looper.getMainLooper());
+    private volatile Runnable setupTimeoutTask;
 
     public static boolean verifyApiKey(String apiKey)
             throws Exception {
@@ -42,108 +46,49 @@ public final class GeminiLiveSession {
             throw new Exception("API key is missing");
         }
 
-        CountDownLatch latch = new CountDownLatch(1);
-        AtomicReference<String> error = new AtomicReference<>();
-        AtomicReference<Boolean> success = new AtomicReference<>(false);
-
         OkHttpClient testClient = new OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .build();
 
         Request request = new Request.Builder()
-            .url(ENDPOINT)
+            .url("https://generativelanguage.googleapis.com/v1beta/models")
             .header("x-goog-api-key", apiKey.trim())
+            .get()
             .build();
 
-        WebSocket testSocket = testClient.newWebSocket(
-            request, new WebSocketListener() {
+        try (Response response =
+                testClient.newCall(request).execute()) {
 
-                @Override
-                public void onOpen(WebSocket ws, Response response) {
-                    try {
-                        JSONObject config = new JSONObject();
-                        config.put("responseModalities",
-                            new org.json.JSONArray().put("AUDIO"));
+            String body = response.body() == null
+                ? "" : response.body().string();
 
-                        JSONObject setup = new JSONObject();
-                        setup.put("model", MODEL);
-                        setup.put("generationConfig", config);
+            if (!response.isSuccessful()) {
+                String detail = body;
 
-                        JSONObject message = new JSONObject();
-                        message.put("setup", setup);
-
-                        if (!ws.send(message.toString())) {
-                            throw new Exception("Setup send failed");
-                        }
-                    } catch (Exception e) {
-                        error.set(e.getMessage());
-                        latch.countDown();
-                        ws.cancel();
+                try {
+                    JSONObject json = new JSONObject(body);
+                    JSONObject apiError = json.optJSONObject("error");
+                    if (apiError != null) {
+                        detail = apiError.optString(
+                            "message", body);
                     }
+                } catch (Exception ignored) {
                 }
 
-                @Override
-                public void onMessage(WebSocket ws, String message) {
-                    try {
-                        JSONObject response = new JSONObject(message);
-
-                        if (response.has("setupComplete")) {
-                            success.set(true);
-                            latch.countDown();
-                            return;
-                        }
-
-                        if (response.has("error")) {
-                            JSONObject detail =
-                                response.optJSONObject("error");
-                            error.set(detail == null
-                                ? "Gemini Live setup rejected"
-                                : detail.optString("message",
-                                    "Gemini Live setup rejected"));
-                            latch.countDown();
-                        }
-                    } catch (Exception e) {
-                        error.set("Invalid Gemini response");
-                        latch.countDown();
-                    }
+                if (detail.length() > 250) {
+                    detail = detail.substring(0, 250);
                 }
 
-                @Override
-                public void onFailure(
-                        WebSocket ws, Throwable e, Response response) {
-                    error.set(describeWebSocketFailure(e, response));
-                    latch.countDown();
-                }
-
-                @Override
-                public void onClosed(
-                        WebSocket ws, int code, String reason) {
-                    if (!success.get()) {
-                        error.set("Connection closed before setup completed: "
-                            + code + " " + reason);
-                        latch.countDown();
-                    }
-                }
-            });
-
-        try {
-            if (!latch.await(20, TimeUnit.SECONDS)) {
                 throw new Exception(
-                    "Gemini Live verification timed out (20 seconds)");
-            }
-
-            if (!success.get()) {
-                throw new Exception(error.get() == null
-                    ? "Gemini Live verification failed"
-                    : error.get());
+                    "Google API verification failed (HTTP "
+                    + response.code() + "): " + detail);
             }
 
             return true;
 
         } finally {
-            testSocket.close(1000, "Verification completed");
             testClient.dispatcher().executorService().shutdown();
             testClient.connectionPool().evictAll();
         }
@@ -178,9 +123,15 @@ public final class GeminiLiveSession {
                 .pingInterval(20, TimeUnit.SECONDS)
                 .build();
 
+            okhttp3.HttpUrl wsUrl = okhttp3.HttpUrl.parse(ENDPOINT);
+            if (wsUrl == null) {
+                throw new IllegalStateException("Invalid Gemini Live endpoint");
+            }
+
             Request request = new Request.Builder()
-                .url(ENDPOINT)
-                .header("x-goog-api-key", apiKey.trim())
+                .url(wsUrl.newBuilder()
+                    .addQueryParameter("key", apiKey.trim())
+                    .build())
                 .build();
 
             socket = client.newWebSocket(
@@ -191,6 +142,23 @@ public final class GeminiLiveSession {
                     public void onOpen(
                             WebSocket webSocket,
                             Response response) {
+
+                        Runnable timeoutTask = () -> {
+                            if (!ready && !disconnecting &&
+                                    socket == webSocket) {
+                                disconnecting = true;
+                                ready = false;
+                                webSocket.cancel();
+                                cleanup();
+                                listener.onError(
+                                    "Gemini Live setup timed out after 15 seconds."
+                                );
+                            }
+                        };
+
+                        setupTimeoutTask = timeoutTask;
+                        setupHandler.postDelayed(timeoutTask, 15000);
+
                         sendSetup(webSocket);
                     }
 
@@ -288,6 +256,13 @@ public final class GeminiLiveSession {
 
             if (response.has("setupComplete")) {
                 ready = true;
+
+                Runnable timeoutTask = setupTimeoutTask;
+                if (timeoutTask != null) {
+                    setupHandler.removeCallbacks(timeoutTask);
+                    setupTimeoutTask = null;
+                }
+
                 listener.onConnected();
             }
 
@@ -366,6 +341,13 @@ public final class GeminiLiveSession {
 
     private synchronized void cleanup() {
         ready = false;
+
+        Runnable timeoutTask = setupTimeoutTask;
+        if (timeoutTask != null) {
+            setupHandler.removeCallbacks(timeoutTask);
+            setupTimeoutTask = null;
+        }
+
         socket = null;
 
         if (client != null) {
