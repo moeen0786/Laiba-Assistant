@@ -5,6 +5,8 @@ import android.util.Base64;
 import org.json.JSONObject;
 
 import java.util.concurrent.TimeUnit;
+import android.os.Handler;
+import android.os.Looper;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -34,6 +36,8 @@ public final class GeminiLiveSession {
     private volatile WebSocket socket;
     private volatile boolean ready;
     private volatile boolean disconnecting;
+    private final Handler setupHandler = new Handler(Looper.getMainLooper());
+    private volatile Runnable setupTimeoutTask;
 
     public static boolean verifyApiKey(String apiKey)
             throws Exception {
@@ -119,9 +123,15 @@ public final class GeminiLiveSession {
                 .pingInterval(20, TimeUnit.SECONDS)
                 .build();
 
+            okhttp3.HttpUrl wsUrl = okhttp3.HttpUrl.parse(ENDPOINT);
+            if (wsUrl == null) {
+                throw new IllegalStateException("Invalid Gemini Live endpoint");
+            }
+
             Request request = new Request.Builder()
-                .url(ENDPOINT)
-                .header("x-goog-api-key", apiKey.trim())
+                .url(wsUrl.newBuilder()
+                    .addQueryParameter("key", apiKey.trim())
+                    .build())
                 .build();
 
             socket = client.newWebSocket(
@@ -132,6 +142,23 @@ public final class GeminiLiveSession {
                     public void onOpen(
                             WebSocket webSocket,
                             Response response) {
+
+                        Runnable timeoutTask = () -> {
+                            if (!ready && !disconnecting &&
+                                    socket == webSocket) {
+                                disconnecting = true;
+                                ready = false;
+                                webSocket.cancel();
+                                cleanup();
+                                listener.onError(
+                                    "Gemini Live setup timed out after 15 seconds."
+                                );
+                            }
+                        };
+
+                        setupTimeoutTask = timeoutTask;
+                        setupHandler.postDelayed(timeoutTask, 15000);
+
                         sendSetup(webSocket);
                     }
 
@@ -229,6 +256,13 @@ public final class GeminiLiveSession {
 
             if (response.has("setupComplete")) {
                 ready = true;
+
+                Runnable timeoutTask = setupTimeoutTask;
+                if (timeoutTask != null) {
+                    setupHandler.removeCallbacks(timeoutTask);
+                    setupTimeoutTask = null;
+                }
+
                 listener.onConnected();
             }
 
@@ -307,6 +341,13 @@ public final class GeminiLiveSession {
 
     private synchronized void cleanup() {
         ready = false;
+
+        Runnable timeoutTask = setupTimeoutTask;
+        if (timeoutTask != null) {
+            setupHandler.removeCallbacks(timeoutTask);
+            setupTimeoutTask = null;
+        }
+
         socket = null;
 
         if (client != null) {
