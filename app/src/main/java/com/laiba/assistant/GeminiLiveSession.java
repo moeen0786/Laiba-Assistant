@@ -5,6 +5,8 @@ import android.util.Base64;
 import org.json.JSONObject;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -32,6 +34,120 @@ public final class GeminiLiveSession {
     private volatile WebSocket socket;
     private volatile boolean ready;
     private volatile boolean disconnecting;
+
+    public static boolean verifyApiKey(String apiKey)
+            throws Exception {
+
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            throw new Exception("API key is missing");
+        }
+
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<String> error = new AtomicReference<>();
+        AtomicReference<Boolean> success = new AtomicReference<>(false);
+
+        OkHttpClient testClient = new OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build();
+
+        Request request = new Request.Builder()
+            .url(ENDPOINT)
+            .header("x-goog-api-key", apiKey.trim())
+            .build();
+
+        WebSocket testSocket = testClient.newWebSocket(
+            request, new WebSocketListener() {
+
+                @Override
+                public void onOpen(WebSocket ws, Response response) {
+                    try {
+                        JSONObject config = new JSONObject();
+                        config.put("responseModalities",
+                            new org.json.JSONArray().put("AUDIO"));
+
+                        JSONObject setup = new JSONObject();
+                        setup.put("model", MODEL);
+                        setup.put("generationConfig", config);
+
+                        JSONObject message = new JSONObject();
+                        message.put("setup", setup);
+
+                        if (!ws.send(message.toString())) {
+                            throw new Exception("Setup send failed");
+                        }
+                    } catch (Exception e) {
+                        error.set(e.getMessage());
+                        latch.countDown();
+                        ws.cancel();
+                    }
+                }
+
+                @Override
+                public void onMessage(WebSocket ws, String message) {
+                    try {
+                        JSONObject response = new JSONObject(message);
+
+                        if (response.has("setupComplete")) {
+                            success.set(true);
+                            latch.countDown();
+                            return;
+                        }
+
+                        if (response.has("error")) {
+                            JSONObject detail =
+                                response.optJSONObject("error");
+                            error.set(detail == null
+                                ? "Gemini Live setup rejected"
+                                : detail.optString("message",
+                                    "Gemini Live setup rejected"));
+                            latch.countDown();
+                        }
+                    } catch (Exception e) {
+                        error.set("Invalid Gemini response");
+                        latch.countDown();
+                    }
+                }
+
+                @Override
+                public void onFailure(
+                        WebSocket ws, Throwable e, Response response) {
+                    error.set(describeWebSocketFailure(e, response));
+                    latch.countDown();
+                }
+
+                @Override
+                public void onClosed(
+                        WebSocket ws, int code, String reason) {
+                    if (!success.get()) {
+                        error.set("Connection closed before setup completed: "
+                            + code + " " + reason);
+                        latch.countDown();
+                    }
+                }
+            });
+
+        try {
+            if (!latch.await(20, TimeUnit.SECONDS)) {
+                throw new Exception(
+                    "Gemini Live verification timed out (20 seconds)");
+            }
+
+            if (!success.get()) {
+                throw new Exception(error.get() == null
+                    ? "Gemini Live verification failed"
+                    : error.get());
+            }
+
+            return true;
+
+        } finally {
+            testSocket.close(1000, "Verification completed");
+            testClient.dispatcher().executorService().shutdown();
+            testClient.connectionPool().evictAll();
+        }
+    }
 
     public GeminiLiveSession(Listener listener) {
         if (listener == null) {
@@ -95,7 +211,7 @@ public final class GeminiLiveSession {
                         if (!disconnecting) {
                             listener.onError(
                                 "Gemini connection failed: " +
-                                safeMessage(error)
+                                describeWebSocketFailure(error, response)
                             );
                         }
 
@@ -257,6 +373,48 @@ public final class GeminiLiveSession {
             client.connectionPool().evictAll();
             client = null;
         }
+    }
+
+    private static String describeWebSocketFailure(
+            Throwable error, Response response) {
+
+        String message = safeMessage(error);
+
+        if (response == null) {
+            return message;
+        }
+
+        String body = "";
+        try {
+            if (response.body() != null) {
+                body = response.body().string();
+            }
+        } catch (Exception ignored) {
+        }
+
+        String detail = "";
+        try {
+            JSONObject json = new JSONObject(body);
+            JSONObject apiError = json.optJSONObject("error");
+            if (apiError != null) {
+                detail = apiError.optString("message", "");
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (detail.trim().isEmpty()) {
+            detail = body.trim();
+        }
+
+        if (detail.length() > 350) {
+            detail = detail.substring(0, 350);
+        }
+
+        if (detail.isEmpty()) {
+            detail = message;
+        }
+
+        return "HTTP " + response.code() + ": " + detail;
     }
 
     private static String safeMessage(Throwable error) {
